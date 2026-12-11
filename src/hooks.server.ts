@@ -1,5 +1,4 @@
 import type { Handle } from '@sveltejs/kit/hooks';
-import { daemon } from '#lib/server/daemon.ts';
 import { readSession, staffAllowed } from '#lib/server/staff.ts';
 
 const isStaffPage = (p: string) => p === '/staff' || p.startsWith('/staff/');
@@ -23,7 +22,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 			});
 			return new Response(res.body, { status: 404, headers: res.headers });
 		}
-		event.locals.staff = readSession(event, () => daemon().doorOpen);
+		event.locals.staff = readSession(event);
 	}
 	const response = await resolve(event);
 	if (isStaffPage(path) || isStaffApi(path)) response.headers.set('cache-control', 'no-store');

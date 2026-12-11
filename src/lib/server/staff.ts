@@ -22,7 +22,6 @@ export interface StaffSession {
 	staffId: number | null;
 	name: string;
 	role: Role;
-	kind: 'pin' | 'door';
 }
 
 type Db = ReturnType<typeof openKioskDb>;
@@ -129,12 +128,12 @@ function recordSuccess(ip: string): void {
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
-function createSession(cookies: Cookies, secure: boolean, staffId: number | null, kind: 'pin' | 'door'): void {
+function createSession(cookies: Cookies, secure: boolean, staffId: number): void {
 	const token = randomBytes(32).toString('base64url');
 	const now = Date.now();
 	db()
 		.prepare('INSERT INTO sessions (token_hash, staff_id, kind, created_at, last_seen, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
-		.run(sha(token), staffId, kind, now, now, now + SESSION_MAX_MS);
+		.run(sha(token), staffId, 'pin', now, now, now + SESSION_MAX_MS);
 	db().prepare('DELETE FROM sessions WHERE expires_at < ? OR last_seen < ?').run(now, now - SESSION_IDLE_MS);
 	cookies.set(SESSION_COOKIE, token, {
 		path: '/',
@@ -146,7 +145,7 @@ function createSession(cookies: Cookies, secure: boolean, staffId: number | null
 }
 
 /** Look up (and refresh) the session of this request. Expired sessions are deleted. */
-export function readSession(event: RequestEvent, doorOpen: () => boolean): StaffSession | null {
+export function readSession(event: RequestEvent): StaffSession | null {
 	const token = event.cookies.get(SESSION_COOKIE);
 	if (!token || token.length > 100) return null;
 	const h = sha(token);
@@ -160,18 +159,13 @@ export function readSession(event: RequestEvent, doorOpen: () => boolean): Staff
 		return null;
 	};
 	if (row.expires_at <= now || row.last_seen + SESSION_IDLE_MS <= now) return drop();
-	let session: StaffSession;
-	if (row.kind === 'door') {
-		// A door session lasts only while the door is open.
-		if (!doorOpen()) return drop();
-		session = { staffId: null, name: 'Door open', role: 'staff', kind: 'door' };
-	} else {
-		const s = db().prepare('SELECT name, role, disabled FROM staff WHERE id = ?').get(row.staff_id) as
-			| { name: string; role: Role; disabled: number }
-			| undefined;
-		if (!s || s.disabled) return drop();
-		session = { staffId: row.staff_id, name: s.name, role: s.role, kind: 'pin' };
-	}
+	// Every session is a PIN session of a real account (old PIN-less 'door' rows are dropped).
+	if (row.kind !== 'pin' || row.staff_id === null) return drop();
+	const s = db().prepare('SELECT name, role, disabled FROM staff WHERE id = ?').get(row.staff_id) as
+		| { name: string; role: Role; disabled: number }
+		| undefined;
+	if (!s || s.disabled) return drop();
+	const session: StaffSession = { staffId: row.staff_id, name: s.name, role: s.role };
 	db().prepare('UPDATE sessions SET last_seen = ? WHERE token_hash = ?').run(now, h);
 	return session;
 }
@@ -188,7 +182,8 @@ export function hasStaff(): boolean {
 
 export type LoginResult = { ok: true } | { ok: false; err: 'locked' | 'wrong_pin' | 'bad_pin' | 'no_staff' };
 
-export async function pinLogin(event: RequestEvent, pin: unknown): Promise<LoginResult> {
+/** `doorOpen` only labels the audit entry (the door shortens the gesture; the PIN is always required). */
+export async function pinLogin(event: RequestEvent, pin: unknown, doorOpen = false): Promise<LoginResult> {
 	const ip = clientIp(event);
 	if (isLocked(ip)) {
 		audit(db(), { ip, kind: 'login_locked' });
@@ -203,15 +198,11 @@ export async function pinLogin(event: RequestEvent, pin: unknown): Promise<Login
 		return { ok: false, err: 'wrong_pin' };
 	}
 	recordSuccess(ip);
-	audit(db(), { ip, kind: 'login_ok', staffId: staff.id });
-	createSession(event.cookies, event.url.protocol === 'https:', staff.id, 'pin');
+	audit(db(), { ip, kind: 'login_ok', staffId: staff.id, detail: doorOpen ? 'door open' : null });
+	createSession(event.cookies, event.url.protocol === 'https:', staff.id);
 	return { ok: true };
 }
 
-export function doorLogin(event: RequestEvent): void {
-	audit(db(), { ip: clientIp(event), kind: 'door' });
-	createSession(event.cookies, event.url.protocol === 'https:', null, 'door');
-}
 
 export function auditEvent(event: RequestEvent, kind: string, detail: string | null = null): void {
 	audit(db(), { ip: clientIp(event), kind, staffId: event.locals.staff?.staffId ?? null, detail });

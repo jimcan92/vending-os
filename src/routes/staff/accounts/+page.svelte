@@ -22,8 +22,9 @@
 		login_ok: 'Signed in',
 		login_fail: 'Wrong PIN',
 		login_locked: 'Attempt while locked',
-		door: 'Door entry',
-		door_refused: 'Door entry refused',
+		// Older entries from the removed PIN-less door sign-in.
+		door: 'Door entry (no PIN, old)',
+		door_refused: 'Door entry refused (old)',
 		logout: 'Left staff mode',
 		settings_saved: 'Settings saved',
 		staff_added: 'Staff added',

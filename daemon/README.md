@@ -125,7 +125,9 @@ Find the serial with `udevadm info -a -n /dev/ttyACM0 | grep -m1 serial`, then
 - `{t:"door", seq, open}` is a proposed event for HOST_PROTOCOL v1.1. **The real
   firmware does not send it yet**; only the simulator does (on `sim_door`, and once
   right after `hello` attaches while the door is open). The daemon stores it as
-  `state.door` and resets it to `null` on detach/reboot. Until the firmware sends it,
-  door entry to staff mode never triggers on the real machine.
+  `state.door` and resets it to `null` on detach/reboot. The kiosk uses it only to
+  shorten the staff gesture (door open: one logo tap opens the PIN pad; a PIN is
+  always required). Until the firmware sends it, the real machine uses the normal
+  hold-logo-then-clock gesture.
 - Two consecutive ping timeouts, or an `ack` with `not_attached`, make the
   daemon say `hello` again.

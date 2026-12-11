@@ -42,7 +42,7 @@ class DaemonClient {
 		return this.connected && this.simulator;
 	}
 
-	/** Door switch as reported by the controller. Always false until the firmware sends door events. */
+	/** Door switch as reported by the controller (only the simulator sends `door` events today). Labels PIN sign-ins in the audit log. */
 	get doorOpen(): boolean {
 		return this.connected && this.state?.door?.open === true;
 	}

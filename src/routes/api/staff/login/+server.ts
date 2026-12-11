@@ -11,6 +11,6 @@ export const POST: RequestHandler = async (event) => {
 	if (body instanceof Response) return body;
 	// Never while a customer has credit or a vend is running.
 	if (daemon().busy) return json({ ok: false, err: 'busy' }, { status: 409 });
-	const r = await pinLogin(event, body.pin);
+	const r = await pinLogin(event, body.pin, daemon().doorOpen);
 	return r.ok ? json({ ok: true }) : json(r, { status: STATUS[r.err] });
 };

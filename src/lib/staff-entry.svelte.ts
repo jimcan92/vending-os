@@ -1,11 +1,11 @@
 // Hidden ways into staff mode from the customer screen. No visible hint, no feedback on a
 // wrong sequence.
 //  1. PIN: hold the header logo steadily for 3 s, release, then tap the clock within 3 s → PIN pad.
-//  2. Door (pending firmware): while the controller reports the door open, a short tap on the
-//     logo opens staff mode directly; the server checks the door state again.
+//  2. Door open (controller `door` event; only the simulator sends it today): one short tap on
+//     the logo → the same PIN pad. The door only shortens the gesture; the PIN is always needed.
 // Both only when no credit is in the machine and no vend is running (kiosk.canEnterStaff).
-// The one exception to "no feedback": a correctly completed hold → clock while a sale is in
-// progress shows a short neutral hint, so staff know why nothing opened.
+// The one exception to "no feedback": a correctly completed gesture while a sale is in progress
+// shows a short neutral hint, so staff know why nothing opened.
 import { goto } from '$app/navigation';
 import { kiosk } from './kiosk.svelte';
 
@@ -62,8 +62,8 @@ class StaffEntry {
 		this.reset();
 		if (held) {
 			this.armedUntil = Date.now() + ARM_MS;
-		} else if (short && kiosk.doorOpen && kiosk.canEnterStaff) {
-			void this.enterByDoor();
+		} else if (short && kiosk.doorOpen) {
+			this.gestureDone();
 		}
 	}
 
@@ -74,7 +74,11 @@ class StaffEntry {
 	clockTap(): void {
 		const armed = Date.now() <= this.armedUntil;
 		this.armedUntil = 0;
-		if (!armed) return;
+		if (armed) this.gestureDone();
+	}
+
+	/** A complete gesture: PIN pad, or the busy hint while a sale is in progress. */
+	private gestureDone(): void {
 		if (kiosk.canEnterStaff) void this.openPad();
 		else if (kiosk.online) this.showHint(BUSY_HINT);
 	}
@@ -139,12 +143,6 @@ class StaffEntry {
 		}
 		return 'Wrong PIN.';
 	}
-
-	/** Door entry (pending firmware). The server checks the door is really open. */
-	async enterByDoor(): Promise<void> {
-		const r = await post('/api/staff/door', {});
-		if (r.ok) await goto('/staff');
-	}
 }
 
 async function post(url: string, body: unknown): Promise<{ ok: boolean; err?: string }> {
@@ -162,6 +160,3 @@ async function post(url: string, body: unknown): Promise<{ ok: boolean; err?: st
 }
 
 export const staffEntry = new StaffEntry();
-
-/** Hook for the door switch; see staffEntry.enterByDoor (kept as a named export for the firmware work). */
-export const enterStaffByDoor = () => staffEntry.enterByDoor();

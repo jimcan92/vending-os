@@ -41,12 +41,14 @@ Hidden, PIN-protected management pages: **Sales**, **Stock** (read-only),
   3 s, let go, then tap the clock within 3 s. A 6-digit PIN pad opens. Nothing
   shows for a hold or a wrong sequence. Not offered while there is credit in the
   machine or a vend is running.
-- **Way in (door, pending firmware):** while the controller reports the door
-  open, one short tap on the logo opens staff mode without a PIN (the server
-  checks the door state with the daemon, audits it as `door`, and the session
-  ends when the door closes). The controller does not send `door {open}` events
-  yet, so this never triggers today (`kiosk.doorOpen` is always false;
-  `POST /api/staff/door` answers `door_closed`).
+- **Door open (shorter gesture):** while the controller reports the door open,
+  one short tap on the logo opens the same PIN pad. The PIN is always required;
+  the door only shortens the gesture, and closing it does not end the session.
+  Not offered while busy (a completed gesture then shows "Finish or clear the
+  current sale first" for 3 s). Sign-ins with the door open are audited as
+  "Signed in … door open". Only the simulator sends `door` events today (SIM
+  panel → "Door: closed / open"); the real firmware does not yet (proposed for
+  HOST_PROTOCOL v1.1, see `daemon/README.md`).
 - Staff mode goes back to the shop after 60 s without a touch (warning at 50 s).
   Sessions: httpOnly, SameSite=Strict cookie; 2 min idle, 30 min maximum.
 - 5 wrong PINs lock PIN entry for 5 min (per client and globally), doubling up

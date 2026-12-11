@@ -40,7 +40,7 @@ class Kiosk {
 	view = $derived<View>(this.online ? this.mode : this.connecting ? 'connecting' : 'offline');
 	selected = $derived(this.findItem(this.selectedSlot));
 	vendItem = $derived(this.findItem(this.vendSlot));
-	/** Door switch from the controller (pending firmware: always false today). */
+	/** Door switch from the controller (only the simulator sends `door` events today). Door open: one logo tap opens the PIN pad. */
 	doorOpen = $derived(this.online && this.cs?.door?.open === true);
 	/** Staff mode may only be entered with no credit, no vend running, on the shop screen. */
 	canEnterStaff = $derived(
