@@ -1,4 +1,5 @@
-// Generates static/brand/reef.svg and static/ads/*.svg (Moalboal reef style).
+// Generates static/brand/reef.svg and static/ads/*.svg (Moalboal reef style):
+// portrait 1080x1920 ads (<name>.svg) and 16:9 landscape 1920x1080 versions (<name>-landscape.svg).
 // Usage: node gen-art.mjs <repo root>
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,8 +25,9 @@ const C = {
 	silver: '#D9E8EE',
 	silverBack: '#7FA3B4'
 };
-const W = 1080;
-const H = 1920;
+// Canvas size of the document being built (portrait by default; landscape() switches it).
+let W = 1080;
+let H = 1920;
 const r1 = (n) => Math.round(n * 10) / 10;
 
 function hex(cx, cy, r) {
@@ -191,6 +193,17 @@ function seabed(opts = {}) {
 	return `${hills}<g opacity="0.95">${grass.join('')}</g>${sand}<g opacity="0.92">${corals.join('')}</g>`;
 }
 
+/** Landscape seabed: the portrait seabed plus its mirror image to the right of it. */
+function seabedWide(floorY) {
+	const one = seabed({ floorY });
+	return `${one}<g transform="translate(2160 0) scale(-1 1)">${one}</g>`;
+}
+
+/** Light beams across a landscape canvas. */
+function beamsWide() {
+	return `${beams()}<g transform="translate(1920 0) scale(-1 1)">${beams()}</g>`;
+}
+
 function svgDoc(body, extraDefs = '', style = '') {
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice">
 <defs>${defs}${extraDefs}${style ? `<style>${style}</style>` : ''}</defs>
@@ -238,10 +251,50 @@ const logoBadge = (cx = 540, y = 120, size = 300) =>
 // Dark band so ad text is always readable over the water.
 const textPanel = (y, h) =>
 	`<rect x="60" y="${y}" width="960" height="${h}" rx="64" fill="${C.deep}" opacity="0.82"/>`;
-const adText = (lines) =>
+const adText = (lines, x = 540) =>
 	lines
-		.map(([cls, size, y, text]) => `<text class="${cls}" x="540" y="${y}" font-size="${size}" text-anchor="middle">${text}</text>`)
+		.map(([cls, size, y, text]) => `<text class="${cls}" x="${x}" y="${y}" font-size="${size}" text-anchor="middle">${text}</text>`)
 		.join('');
+
+/**
+ * 16:9 landscape version of an ad: logo top-left, the portrait ad's art (scaled) on the left,
+ * the copy in a panel on the right. `art` is drawn in portrait coordinates (centre ≈ 550,825).
+ * Everything important stays above the bottom 120 px (the kiosk's "Tap anywhere" bar).
+ */
+function landscapeAd({ ambient = '', art, head, gold, sub }) {
+	const pw = W, ph = H;
+	W = 1920;
+	H = 1080;
+	try {
+		const k = 0.74;
+		const doc = svgDoc(
+			[
+				water(),
+				beamsWide(),
+				ambient,
+				seabedWide(1000),
+				`<g transform="translate(${r1(560 - 550 * k)} ${r1(560 - 825 * k)}) scale(${k})">${art}</g>`,
+				logoBadge(172, 60, 180),
+				`<rect x="1020" y="230" width="840" height="620" rx="64" fill="${C.deep}" opacity="0.82"/>`,
+				adText(
+					[
+						['h', 104, 380, head[0]],
+						['h', 104, 490, head[1]],
+						['g', 76, 620, gold],
+						['s', 42, 720, sub]
+					],
+					1440
+				)
+			].join('\n'),
+			'',
+			fontCss
+		);
+		return doc;
+	} finally {
+		W = pw;
+		H = ph;
+	}
+}
 
 const can = (x, y, s, body, label) => `<g transform="translate(${x} ${y}) scale(${s})">
   <ellipse cx="0" cy="300" rx="120" ry="26" fill="${C.deepest}" opacity="0.35"/>
@@ -264,13 +317,8 @@ const bottle = (x, y, s) => `<g transform="translate(${x} ${y}) scale(${s})">
 const ice = (x, y, s, rot) =>
 	`<g transform="translate(${x} ${y}) rotate(${rot}) scale(${s})"><rect x="-45" y="-45" width="90" height="90" rx="20" fill="#E9FBFF" opacity="0.9"/><rect x="-28" y="-30" width="30" height="16" rx="8" fill="#FFFFFF"/></g>`;
 
-const drinks = svgDoc(
+const drinksArt = () =>
 	[
-		water(),
-		beams(),
-		sardines(-150, 600, 0.85),
-		seabed(),
-		logoBadge(),
 		bubbles([
 			[300, 560, 16],
 			[330, 500, 10],
@@ -281,7 +329,16 @@ const drinks = svgDoc(
 		can(400, 840, 0.95, C.coral, C.gold),
 		bottle(690, 860, 0.95),
 		ice(250, 1110, 1, -14),
-		ice(840, 1130, 0.85, 18),
+		ice(840, 1130, 0.85, 18)
+	].join('\n');
+const drinks = svgDoc(
+	[
+		water(),
+		beams(),
+		sardines(-150, 600, 0.85),
+		seabed(),
+		logoBadge(),
+		drinksArt(),
 		textPanel(1240, 390),
 		adText([
 			['h', 112, 1380, 'Ice-cold drinks'],
@@ -313,6 +370,16 @@ const sunscreen = (x, y, s) => `<g transform="translate(${x} ${y}) scale(${s})">
   <path d="M-80 160 q40 -26 80 0 t80 0" stroke="${C.aqua}" stroke-width="14" fill="none" stroke-linecap="round"/>
   <rect x="-66" y="-150" width="20" height="380" rx="10" fill="#FFFFFF" opacity="0.4"/>
 </g>`;
+const snacksArt = () =>
+	[
+		bubbles([
+			[640, 600, 12],
+			[620, 540, 8],
+			[200, 640, 14]
+		]),
+		chips(390, 860, 0.95),
+		sunscreen(730, 880, 0.9)
+	].join('\n');
 const snacks = svgDoc(
 	[
 		water(),
@@ -320,13 +387,7 @@ const snacks = svgDoc(
 		turtle(860, 560, 0.55, -14),
 		seabed(),
 		logoBadge(),
-		bubbles([
-			[640, 600, 12],
-			[620, 540, 8],
-			[200, 640, 14]
-		]),
-		chips(390, 860, 0.95),
-		sunscreen(730, 880, 0.9),
+		snacksArt(),
 		textPanel(1240, 390),
 		adText([
 			['h', 96, 1380, 'Snacks &amp; sunscreen'],
@@ -348,6 +409,7 @@ const bill = (x, y, rot, color, value) => `<g transform="translate(${x} ${y}) ro
   <text x="-70" y="54" font-size="150" text-anchor="middle" style="font-weight:900;fill:#FFFFFF">${value}</text>
   <text x="175" y="24" font-size="64" text-anchor="middle" style="font-weight:900;fill:#FFFFFF;opacity:0.75">₱</text>
 </g>`;
+const billsArt = () => [bill(470, 690, -10, '#C8413B', 50), bill(610, 930, 7, '#7B5CC4', 100)].join('\n');
 const bills = svgDoc(
 	[
 		water(),
@@ -360,8 +422,7 @@ const bills = svgDoc(
 		]),
 		seabed(),
 		logoBadge(),
-		bill(470, 690, -10, '#C8413B', 50),
-		bill(610, 930, 7, '#7B5CC4', 100),
+		billsArt(),
 		textPanel(1240, 390),
 		adText([
 			['h', 96, 1380, 'We take ₱50 &amp; ₱100'],
@@ -373,7 +434,37 @@ const bills = svgDoc(
 	fontCss
 );
 
+// ---------- Landscape (16:9) versions: same art and copy ----------
+const drinksWide = landscapeAd({
+	ambient: sardines(1180, 140, 0.8),
+	art: drinksArt(),
+	head: ['Ice-cold', 'drinks'],
+	gold: 'after your dive',
+	sub: 'Open 24 hours in the lobby'
+});
+const snacksWide = landscapeAd({
+	ambient: turtle(1660, 130, 0.38, -10),
+	art: snacksArt(),
+	head: ['Snacks &amp;', 'sunscreen'],
+	gold: 'for the beach',
+	sub: 'Grab what you need, 24 hours'
+});
+const billsWide = landscapeAd({
+	ambient: bubbles([
+		[1000, 160, 12],
+		[1024, 110, 8],
+		[1800, 150, 10]
+	]),
+	art: billsArt(),
+	head: ['We take', '₱50 &amp; ₱100'],
+	gold: 'bills only',
+	sub: 'Insert a bill, then tap your item'
+});
+
 writeFileSync(join(root, 'static/ads/drinks.svg'), drinks);
 writeFileSync(join(root, 'static/ads/snacks.svg'), snacks);
 writeFileSync(join(root, 'static/ads/bills.svg'), bills);
-console.log('ok', reef.length, drinks.length, snacks.length, bills.length);
+writeFileSync(join(root, 'static/ads/drinks-landscape.svg'), drinksWide);
+writeFileSync(join(root, 'static/ads/snacks-landscape.svg'), snacksWide);
+writeFileSync(join(root, 'static/ads/bills-landscape.svg'), billsWide);
+console.log('ok', reef.length, drinks.length, snacks.length, bills.length, drinksWide.length, snacksWide.length, billsWide.length);

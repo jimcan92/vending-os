@@ -104,6 +104,11 @@ export type VendFailedEvent = {
 };
 export type IdleEvent = { t: 'idle'; seq: number; after_fault: boolean };
 export type CatalogChangedEvent = { t: 'catalog_changed'; seq: number; slot: number };
+/**
+ * Proposed for HOST_PROTOCOL v1.1, not sent by the real firmware yet (only the simulator):
+ * the door switch changed, and once right after attach when the door is open.
+ */
+export type DoorEvent = { t: 'door'; seq: number; open: boolean };
 
 export type ControllerEvent =
 	| BootEvent
@@ -113,7 +118,8 @@ export type ControllerEvent =
 	| VendOkEvent
 	| VendFailedEvent
 	| IdleEvent
-	| CatalogChangedEvent;
+	| CatalogChangedEvent
+	| DoorEvent;
 export type ControllerFrame = Ack | ControllerEvent;
 
 /** Any frame that passed CRC + JSON + `t` checks; fields not yet validated. */
@@ -253,6 +259,8 @@ export function validateControllerFrame(m: RawFrame): ControllerFrame | null {
 				return isBool(m.after_fault);
 			case 'catalog_changed':
 				return isInt(m.slot);
+			case 'door':
+				return isBool(m.open);
 			default:
 				return false;
 		}

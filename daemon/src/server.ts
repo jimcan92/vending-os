@@ -6,12 +6,14 @@
 //   {t:"event", event}                    controller event (credit, vend_ok, vend_failed, …)
 //   {t:"vend_result", id?, slot, ok, err?}
 //   {t:"sim_bill_result", id?, ok, amount, err?}
+//   {t:"sim_door_result", id?, ok, open}
 //   {t:"sales_result", id?, from, to, totals:{cash_in, sales, vends, failed}, items:[{slot, name, qty, total}], recent:[…]}
 //   {t:"logs_result", id?, lines:[{ts, text}]}
 //   {t:"error", id?, err}                 bad_message | unknown_type | not_simulator | no_store
 // UI → daemon:
 //   {t:"vend", slot, id?}
 //   {t:"sim_bill", amount, id?}           simulator only
+//   {t:"sim_door", open, id?}             simulator only: flip the simulated door switch
 //   {t:"sales", from, to, id?}            from/to: epoch ms or ISO date string, from <= to
 //   {t:"logs", limit?, id?}               limit 1…500, default 100
 import { WebSocketServer, WebSocket } from 'ws';
@@ -143,6 +145,13 @@ export class UiServer {
 				}
 				const ok = sim.insertBill(amount as number);
 				return send(ws, { t: 'sim_bill_result', id: reqId, amount, ok, ...(ok ? {} : { err: 'not_accepting' }) });
+			}
+			case 'sim_door': {
+				const sim = this.opts.simulator;
+				if (!sim) return send(ws, { t: 'error', id: reqId, err: 'not_simulator' });
+				if (typeof msg.open !== 'boolean') return send(ws, { t: 'error', id: reqId, err: 'bad_message' });
+				sim.setDoor(msg.open);
+				return send(ws, { t: 'sim_door_result', id: reqId, ok: true, open: msg.open });
 			}
 			case 'sales': {
 				const store = this.opts.store;

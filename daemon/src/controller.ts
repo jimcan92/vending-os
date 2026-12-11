@@ -27,6 +27,11 @@ export interface ControllerState {
 	lastError: string | null;
 	/** Bad frames received (CRC/JSON/field errors). */
 	badFrames: number;
+	/**
+	 * Door switch from `door` events (proposed v1.1; only the simulator sends them today).
+	 * null = unknown (no event since attach), treated as closed.
+	 */
+	door: { open: boolean } | null;
 }
 
 export type StateKey = keyof ControllerState;
@@ -72,7 +77,8 @@ export class Controller extends EventEmitter<ControllerEvents> {
 		status: null,
 		catalog: [],
 		lastError: null,
-		badFrames: 0
+		badFrames: 0,
+		door: null
 	};
 	private nextId = 1;
 	private pending = new Map<number, Pending>();
@@ -282,6 +288,9 @@ export class Controller extends EventEmitter<ControllerEvents> {
 			case 'catalog_changed':
 				void this.refreshCatalog().catch((e) => this.setError(`get_catalog: ${(e as Error).message}`));
 				break;
+			case 'door':
+				this.patch({ door: { open: ev.open } });
+				break;
 			case 'boot':
 				break; // handled as a reboot by onLine
 		}
@@ -296,6 +305,8 @@ export class Controller extends EventEmitter<ControllerEvents> {
 	/** We lost attachment: stop pinging, fail commands, say hello again. */
 	private onDetached(why: string): void {
 		if (this.s.connected) this.patch({ connected: false, lastError: why });
+		// Door state is unknown until the controller reports it again.
+		if (this.s.door) this.patch({ door: null });
 		this.stopPing();
 		this.attach();
 	}

@@ -69,6 +69,18 @@
 		</div>
 	{/if}
 
+	{#if staffEntry.hint}
+		<div
+			class="pointer-events-none fixed inset-x-0 bottom-10 z-50 flex justify-center px-6"
+			role="status"
+			aria-live="polite"
+		>
+			<p class="rounded-2xl border border-aqua/30 bg-deepest/95 px-8 py-4 text-2xl font-bold text-aqua-light shadow-2xl">
+				{staffEntry.hint}
+			</p>
+		</div>
+	{/if}
+
 	{#if mounted && kiosk.simulator && kiosk.daemonConnected}
 		<SimPanel />
 	{/if}

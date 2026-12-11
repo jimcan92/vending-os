@@ -232,6 +232,11 @@ class Kiosk {
 		return postJson<VendResult>('/api/sim/bill', { amount });
 	}
 
+	/** Simulator only: open/close the simulated door switch. */
+	async simDoor(open: boolean): Promise<{ ok: boolean; err?: string }> {
+		return postJson<{ ok: boolean; err?: string }>('/api/sim/door', { open });
+	}
+
 	private armWatchdog(): void {
 		this.clearWatchdog();
 		this.watchdog = setTimeout(() => {

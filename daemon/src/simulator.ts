@@ -89,6 +89,8 @@ export class Simulator {
 	attached = false;
 	hostRequired: boolean;
 	powered = false;
+	/** Door switch (dev hook `setDoor`). */
+	doorOpen = false;
 	/** Frames the simulator could not decode (it logs `[HOST] bad frame`). */
 	badFrames = 0;
 
@@ -202,6 +204,14 @@ export class Simulator {
 		return true;
 	}
 
+	/** Open or close the door switch → `door` event (proposed v1.1). */
+	setDoor(open: boolean): void {
+		if (this.doorOpen === open) return;
+		this.doorOpen = open;
+		this.log(`[DOOR] ${open ? 'open' : 'closed'}`);
+		this.send({ t: 'door', open });
+	}
+
 	/** Change a slot outside a vend (web panel / refill) → `catalog_changed`. */
 	editSlot(slot: number, patch: Partial<Omit<Item, 'slot' | 'row' | 'col'>>): void {
 		const item = this.catalog[slot - 1];
@@ -245,12 +255,16 @@ export class Simulator {
 	private handle(cmd: HostCommand): void {
 		if (cmd.t === 'hello') {
 			if (cmd.proto !== PROTO_VERSION) return this.ackErr(cmd.id, 'proto');
-			if (!this.attached) {
+			const fresh = !this.attached;
+			if (fresh) {
 				this.attached = true;
 				this.log('[HOST] attached');
 				this.startLiveness();
 			}
-			return this.ackOk(cmd.id, { machine: this.machine });
+			this.ackOk(cmd.id, { machine: this.machine });
+			// Proposed v1.1: report an open door right after attach.
+			if (fresh && this.doorOpen) this.send({ t: 'door', open: true });
+			return;
 		}
 		if (!this.attached) return this.ackErr(cmd.id, 'not_attached');
 		switch (cmd.t) {

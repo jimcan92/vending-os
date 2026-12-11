@@ -57,7 +57,8 @@ so no compiler is needed on the target. Its install script is not run by pnpm
 Daemon → UI:
 
 - `{t:"snapshot", state, simulator}` on connect. `state` is
-  `{linkOpen, connected, machine, status, catalog, lastError, badFrames}`.
+  `{linkOpen, connected, machine, status, catalog, lastError, badFrames, door}`.
+  `door` is `{open}` from the last `door` event, or `null` when unknown (treated as closed).
 - `{t:"state", patch}`: the top-level state keys that changed.
 - `{t:"event", event}`: a controller event as received (`credit`, `vend_started`,
   `vend_ok`, `vend_failed`, `idle`, `catalog_changed`, `boot`, …).
@@ -65,6 +66,7 @@ Daemon → UI:
   controller's refusal code (`no_credit`, `sold_out`, …) or `not_connected`,
   `timeout`, `disconnected`.
 - `{t:"sim_bill_result", id?, amount, ok, err?}`
+- `{t:"sim_door_result", id?, open, ok}`
 - `{t:"sales_result", id?, from, to, totals:{cash_in, sales, vends, failed}, items:[{slot, name, qty, total}], recent:[{ts, kind, slot, name, amount, result, reason, credit_after}]}`:
   answer to `sales`. `cash_in` sums the bills (`cash_in` table); `sales`/`vends`
   count `ok` vends, `failed` counts `failed` vends (refused taps are not counted).
@@ -76,6 +78,8 @@ UI → daemon (an optional `id`, string or integer, is echoed back):
 
 - `{t:"vend", slot}`
 - `{t:"sim_bill", amount}`: simulator only; amount one of 20, 50, 100, 200, 500, 1000.
+- `{t:"sim_door", open}`: simulator only; `open` is a boolean. Opens or closes the
+  simulated door switch, which sends a `door` event.
 - `{t:"sales", from, to}`: epoch ms or ISO date strings, `from <= to`, both inclusive.
 - `{t:"logs", limit?}`: last `limit` controller log lines, 1–500 (default 100).
 
@@ -118,5 +122,10 @@ Find the serial with `udevadm info -a -n /dev/ttyACM0 | grep -m1 serial`, then
 - `seq` lower than or equal to the last one, or a `boot` event, is treated as a
   reboot: the daemon says `hello` again and resyncs. A gap triggers
   `get_status` + `get_catalog`. `catalog_changed` re-reads the catalog.
+- `{t:"door", seq, open}` is a proposed event for HOST_PROTOCOL v1.1. **The real
+  firmware does not send it yet**; only the simulator does (on `sim_door`, and once
+  right after `hello` attaches while the door is open). The daemon stores it as
+  `state.door` and resets it to `null` on detach/reboot. Until the firmware sends it,
+  door entry to staff mode never triggers on the real machine.
 - Two consecutive ping timeouts, or an `ack` with `not_attached`, make the
   daemon say `hello` again.

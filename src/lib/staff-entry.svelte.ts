@@ -4,6 +4,8 @@
 //  2. Door (pending firmware): while the controller reports the door open, a short tap on the
 //     logo opens staff mode directly; the server checks the door state again.
 // Both only when no credit is in the machine and no vend is running (kiosk.canEnterStaff).
+// The one exception to "no feedback": a correctly completed hold → clock while a sale is in
+// progress shows a short neutral hint, so staff know why nothing opened.
 import { goto } from '$app/navigation';
 import { kiosk } from './kiosk.svelte';
 
@@ -11,6 +13,8 @@ const HOLD_MS = 3000;
 const ARM_MS = 3000;
 const MOVE_PX = 15;
 const SHORT_TAP_MS = 600;
+const HINT_MS = 3000;
+export const BUSY_HINT = 'Finish or clear the current sale first';
 
 export type PadState = 'closed' | 'pin' | 'nostaff';
 
@@ -18,6 +22,9 @@ class StaffEntry {
 	pad = $state<PadState>('closed');
 	/** Shown on the pad when the server says it is locked. */
 	locked = $state(false);
+	/** Brief neutral hint (busy), or null. */
+	hint = $state<string | null>(null);
+	private hintTimer: ReturnType<typeof setTimeout> | null = null;
 
 	private pointerId: number | null = null;
 	private downAt = 0;
@@ -29,7 +36,8 @@ class StaffEntry {
 
 	logoDown(e: PointerEvent): void {
 		this.reset();
-		if (!kiosk.canEnterStaff) return;
+		// Track the hold even while busy (for the busy hint); only offline ignores it.
+		if (!kiosk.online) return;
 		this.pointerId = e.pointerId;
 		this.downAt = Date.now();
 		this.x = e.clientX;
@@ -52,10 +60,9 @@ class StaffEntry {
 		const held = this.held;
 		const short = Date.now() - this.downAt < SHORT_TAP_MS;
 		this.reset();
-		if (!kiosk.canEnterStaff) return;
 		if (held) {
 			this.armedUntil = Date.now() + ARM_MS;
-		} else if (short && kiosk.doorOpen) {
+		} else if (short && kiosk.doorOpen && kiosk.canEnterStaff) {
 			void this.enterByDoor();
 		}
 	}
@@ -67,7 +74,18 @@ class StaffEntry {
 	clockTap(): void {
 		const armed = Date.now() <= this.armedUntil;
 		this.armedUntil = 0;
-		if (armed && kiosk.canEnterStaff) void this.openPad();
+		if (!armed) return;
+		if (kiosk.canEnterStaff) void this.openPad();
+		else if (kiosk.online) this.showHint(BUSY_HINT);
+	}
+
+	private showHint(text: string): void {
+		if (this.hintTimer) clearTimeout(this.hintTimer);
+		this.hint = text;
+		this.hintTimer = setTimeout(() => {
+			this.hint = null;
+			this.hintTimer = null;
+		}, HINT_MS);
 	}
 
 	private reset(): void {
@@ -87,7 +105,8 @@ class StaffEntry {
 		} catch {
 			return;
 		}
-		if (!st || st.busy || !kiosk.canEnterStaff) return;
+		if (!st) return;
+		if (st.busy || !kiosk.canEnterStaff) return this.showHint(BUSY_HINT);
 		this.locked = st.locked;
 		this.pad = st.hasStaff ? 'pin' : 'nostaff';
 	}
@@ -111,6 +130,7 @@ class StaffEntry {
 		}
 		if (r.err === 'busy') {
 			this.closePad();
+			this.showHint(BUSY_HINT);
 			return null;
 		}
 		if (r.err === 'no_staff') {

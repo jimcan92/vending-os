@@ -25,6 +25,8 @@
 		onpointerup={(e) => staffEntry.logoUp(e)}
 		onpointercancel={() => staffEntry.logoCancel()}
 		onlostpointercapture={() => staffEntry.logoCancel()}
+		ondragstart={(e) => e.preventDefault()}
+		oncontextmenu={(e) => e.preventDefault()}
 	>
 		<BrandBadge class="size-20 [@media(max-height:760px)]:size-15" />
 	</button>
@@ -50,6 +52,10 @@
 		/* Keep the browser from turning a steady hold into a scroll or a callout. */
 		touch-action: none;
 		-webkit-touch-callout: none;
+		/* A mouse hold would otherwise start a native image drag → pointercancel → reset. */
+		-webkit-user-drag: none;
+		user-select: none;
+		-webkit-user-select: none;
 	}
 	/* Short landscape screens (1024x600): keep the header compact. */
 	@media (max-height: 760px) {

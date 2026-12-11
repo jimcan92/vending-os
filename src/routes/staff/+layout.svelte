@@ -17,6 +17,8 @@
 	const IDLE_MS = 60_000;
 	const WARN_MS = 10_000;
 	const PING_EVERY_MS = 30_000;
+	/** Door sessions end when the door closes; check this often so the screen follows. */
+	const DOOR_CHECK_MS = 2_000;
 
 	let lastTouch = Date.now();
 	let lastPing = Date.now();
@@ -62,7 +64,19 @@
 			if (idle >= IDLE_MS) void exit('idle');
 			else if (idle >= IDLE_MS - WARN_MS) left = Math.ceil((IDLE_MS - idle) / 1000);
 		}, 250);
-		return () => clearInterval(t);
+		// Door session: the server drops it once the daemon reports the door closed.
+		const d =
+			data.staff.kind === 'door'
+				? setInterval(() => {
+						void staffPost('/api/staff/ping', {}).then((r) => {
+							if (!r.ok && r.err === 'not_signed_in') void exit('door_closed');
+						});
+					}, DOOR_CHECK_MS)
+				: null;
+		return () => {
+			clearInterval(t);
+			if (d) clearInterval(d);
+		};
 	});
 
 	const active = (href: string) =>

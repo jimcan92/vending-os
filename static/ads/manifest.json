@@ -1,5 +1,5 @@
 [
-	{ "src": "/ads/drinks.svg", "type": "image", "durationMs": 8000 },
-	{ "src": "/ads/snacks.svg", "type": "image", "durationMs": 8000 },
-	{ "src": "/ads/bills.svg", "type": "image", "durationMs": 8000 }
+	{ "portrait": "/ads/drinks.svg", "landscape": "/ads/drinks-landscape.svg", "type": "image", "durationMs": 8000 },
+	{ "portrait": "/ads/snacks.svg", "landscape": "/ads/snacks-landscape.svg", "type": "image", "durationMs": 8000 },
+	{ "portrait": "/ads/bills.svg", "landscape": "/ads/bills-landscape.svg", "type": "image", "durationMs": 8000 }
 ]

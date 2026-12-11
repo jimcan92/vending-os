@@ -15,12 +15,21 @@
 		busy = false;
 		message = r.ok ? `Inserted ${peso(amount)}` : `Refused: ${r.err ?? 'error'}`;
 	}
+
+	async function toggleDoor() {
+		busy = true;
+		message = null;
+		const want = !kiosk.doorOpen;
+		const r = await kiosk.simDoor(want);
+		busy = false;
+		message = r.ok ? `Door ${want ? 'opened' : 'closed'}` : `Door: ${r.err ?? 'error'}`;
+	}
 </script>
 
 {#if open}
 	<div class="fixed left-4 top-[8.5rem] z-40 w-80 rounded-2xl border-2 border-gold bg-deepest p-4 shadow-2xl">
 		<div class="mb-3 flex items-center justify-between">
-			<span class="text-lg font-black text-gold">Simulator: insert bill</span>
+			<span class="text-lg font-black text-gold">Simulator</span>
 			<button
 				type="button"
 				class="grid size-16 place-items-center rounded-full bg-deep text-aqua-light"
@@ -30,6 +39,19 @@
 				<X class="size-7" />
 			</button>
 		</div>
+		<button
+			type="button"
+			class="mb-3 flex h-16 w-full items-center justify-between rounded-xl border-2 px-4 text-xl font-bold disabled:opacity-40 {kiosk.doorOpen
+				? 'border-gold bg-gold/20 text-gold'
+				: 'border-aqua/40 bg-deep text-aqua-light'}"
+			disabled={busy}
+			aria-pressed={kiosk.doorOpen}
+			onclick={toggleDoor}
+		>
+			<span>Door: {kiosk.doorOpen ? 'open' : 'closed'}</span>
+			<span class="text-base font-semibold">{kiosk.doorOpen ? 'Close' : 'Open'}</span>
+		</button>
+		<p class="mb-2 text-base font-semibold text-muted">Insert bill</p>
 		<div class="grid grid-cols-2 gap-2">
 			{#each live.settings.payments.acceptedBills as amount (amount)}
 				<button

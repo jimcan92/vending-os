@@ -45,8 +45,8 @@ export interface ControllerState {
 	lastError: string | null;
 	badFrames: number;
 	/**
-	 * Door switch. Pending firmware: the controller does not send `door {open}` events yet, so
-	 * this is always absent today (treated as closed).
+	 * Door switch from `door {open}` events (proposed HOST_PROTOCOL v1.1). Only the simulator
+	 * sends them today (SIM panel → /api/sim/door); on real firmware this stays null (closed).
 	 */
 	door?: { open: boolean } | null;
 }

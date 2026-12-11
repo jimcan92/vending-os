@@ -5,9 +5,9 @@
 	import { live } from '#lib/live.svelte.ts';
 	import { applyAdSettings } from '#lib/settings.ts';
 	import { billList } from '#lib/format.ts';
+	import { adSource, parseManifest, type Ad } from '#lib/ads.ts';
 	import BrandBadge from './BrandBadge.svelte';
 
-	type Ad = { src: string; type: 'image' | 'video'; durationMs?: number };
 	const DEFAULT_MS = 8000;
 
 	let manifest = $state<Ad[]>([]);
@@ -19,6 +19,17 @@
 	let timer: ReturnType<typeof setTimeout> | null = null;
 
 	const current = $derived(ads.length ? ads[index % ads.length] : null);
+
+	// Pick the portrait or landscape version by the screen's shape; follows resizes live.
+	let landscape = $state(false);
+	const url = $derived(current ? adSource(current, landscape) : null);
+	$effect(() => {
+		const mq = window.matchMedia('(orientation: landscape)');
+		landscape = mq.matches;
+		const on = (e: MediaQueryListEvent) => (landscape = e.matches);
+		mq.addEventListener('change', on);
+		return () => mq.removeEventListener('change', on);
+	});
 
 	let errors = 0;
 	function onError() {
@@ -54,10 +65,7 @@
 			if (!res.ok) throw new Error(String(res.status));
 			const list = (await res.json()) as unknown;
 			if (!Array.isArray(list)) throw new Error('bad manifest');
-			manifest = list.filter(
-				(a): a is Ad =>
-					!!a && typeof a.src === 'string' && (a.type === 'image' || a.type === 'video')
-			);
+			manifest = parseManifest(list);
 		} catch {
 			failed = true;
 		}
@@ -65,14 +73,14 @@
 </script>
 
 <div class="relative h-full w-full">
-	{#if current}
-		{#key index}
-			<!-- Portrait ads fill a portrait screen; in landscape the reef shows beside them. -->
+	{#if current && url}
+		{#key `${index}:${url}`}
+			<!-- Always edge to edge: a source in the other orientation is cropped from the centre. -->
 			<div class="absolute inset-0" transition:fade={{ duration: 800 }}>
 				{#if current.type === 'video'}
 					<video
-						src={current.src}
-						class="h-full w-full object-contain"
+						src={url}
+						class="h-full w-full object-cover"
 						autoplay
 						muted
 						playsinline
@@ -84,9 +92,9 @@
 					></video>
 				{:else}
 					<img
-						src={current.src}
+						src={url}
 						alt=""
-						class="h-full w-full object-contain"
+						class="h-full w-full object-cover"
 						onload={() => (errors = 0)}
 						onerror={onError}
 					/>
