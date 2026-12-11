@@ -1,0 +1,26 @@
+{
+	"name": "vend-daemon",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"engines": {
+		"node": ">=22.13"
+	},
+	"scripts": {
+		"dev": "VMCU_PORT=${VMCU_PORT:-sim} tsx watch src/main.ts",
+		"start": "node --disable-warning=ExperimentalWarning dist/main.js",
+		"build": "tsc -p tsconfig.build.json",
+		"check": "tsc --noEmit",
+		"test": "tsx --test test/*.test.ts"
+	},
+	"dependencies": {
+		"serialport": "^13.0.0",
+		"ws": "^8.23.2"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.12",
+		"@types/ws": "^8.18.2",
+		"tsx": "^4.23.15",
+		"typescript": "^6.0.3"
+	}
+}
