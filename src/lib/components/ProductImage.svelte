@@ -4,17 +4,23 @@
 
 	let { item, class: klass = '' }: { item: Item; class?: string } = $props();
 
-	// Remember missing photos across remounts so we do not re-request them.
-	const missing = (globalThis as { __missingPhotos?: Set<number> }).__missingPhotos ??= new Set();
-	let failedSlot = $state<number | null>(null);
-	const failed = $derived(failedSlot === item.slot || missing.has(item.slot));
+	// Product photo by slot: static/products/<slot>.png (background removed), else .webp, else the
+	// initials placeholder. Remember what is missing across remounts so we do not re-request it.
+	const EXTS = ['png', 'webp'] as const;
+	const tried = ((globalThis as { __photoTry?: Map<number, number> }).__photoTry ??= new Map());
+	let attempt = $state<{ slot: number; i: number } | null>(null);
+	const index = $derived(attempt?.slot === item.slot ? attempt.i : (tried.get(item.slot) ?? 0));
+	const src = $derived(index < EXTS.length ? `/products/${item.slot}.${EXTS[index]}` : null);
+	function failed() {
+		const next = index + 1;
+		tried.set(item.slot, next);
+		attempt = { slot: item.slot, i: next };
+	}
 	// Placeholder tiles stay in the teal family; the name only shifts the wave a little.
 	const shift = $derived(hueOf(item.name) % 3);
 </script>
 
-<div
-	class="relative grid place-items-center overflow-hidden bg-linear-160 from-mid to-deep {klass}"
->
+<div class="relative grid place-items-center overflow-hidden bg-linear-160 from-mid to-deep {klass}">
 	<svg
 		class="absolute inset-x-0 bottom-0 h-2/5 w-full"
 		viewBox="0 0 120 40"
@@ -30,18 +36,27 @@
 			class="fill-aqua/25"
 		/>
 	</svg>
-	<span class="relative font-display text-[2.2em] font-black tracking-tight text-aqua-light">
-		{initials(item.name)}
-	</span>
-	{#if !failed}
-		<img
-			src="/products/{item.slot}.webp"
-			alt=""
-			class="absolute inset-0 h-full w-full object-cover"
-			onerror={() => {
-				missing.add(item.slot);
-				failedSlot = item.slot;
-			}}
-		/>
+	{#if src}
+		<!-- Tilted, top fully visible with space above it; the bottom may run off the tile. -->
+		<img {src} alt="" class="product" onerror={failed} />
+	{:else}
+		<span class="relative font-display text-[2.2em] font-black tracking-tight text-aqua-light">
+			{initials(item.name)}
+		</span>
 	{/if}
 </div>
+
+<style>
+	.product {
+		position: absolute;
+		left: 50%;
+		top: 11%;
+		height: 118%;
+		width: auto;
+		max-width: none;
+		translate: -50% 0;
+		rotate: -10deg;
+		transform-origin: 50% 0;
+		filter: drop-shadow(0 0.4em 0.5em rgb(0 0 0 / 0.35));
+	}
+</style>
