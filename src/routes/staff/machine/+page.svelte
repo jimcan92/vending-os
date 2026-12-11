@@ -51,8 +51,9 @@
 	}
 </script>
 
-<div class="mx-auto flex max-w-5xl flex-col gap-4">
-	<div class="grid grid-cols-3 gap-3">
+<!-- Wide screens: status left, log right; the page fits the screen and the log scrolls inside. -->
+<div class="mx-auto flex w-full max-w-5xl flex-col gap-4 wide:grid wide:h-full wide:max-w-[1600px] wide:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] wide:grid-rows-[auto_minmax(0,1fr)]">
+	<div class="grid grid-cols-3 gap-3 wide:col-span-2">
 		<button type="button" class="h-16 rounded-2xl bg-credit text-xl font-black text-deepest" onclick={backToShop}>Back to shop</button>
 		<button type="button" class="h-16 rounded-2xl border-2 border-aqua/50 bg-deep text-xl font-bold text-aqua-light active:bg-mid" onclick={reloadKiosk}>
 			Reload kiosk screen
@@ -62,7 +63,7 @@
 		</button>
 	</div>
 
-	<section class="rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
+	<section class="min-h-0 rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4 wide:touch-pan-y wide:overflow-y-auto">
 		<h2 class="mb-2 font-display text-2xl font-black">Machine</h2>
 		<dl class="grid grid-cols-[auto_1fr] gap-x-6 text-lg">
 			{#each rows as [k, v, good] (k)}
@@ -80,14 +81,14 @@
 		</dl>
 	</section>
 
-	<section class="rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
+	<section class="flex min-h-0 flex-col rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
 		<h2 class="mb-2 font-display text-2xl font-black">Controller log <span class="text-lg text-muted">(last {m.logs?.length ?? 0})</span></h2>
 		{#if !m.logs}
 			<p class="text-lg text-muted">Log not available (daemon not connected).</p>
 		{:else if m.logs.length === 0}
 			<p class="text-lg text-muted">No log lines yet.</p>
 		{:else}
-			<pre use:scrollEnd class="max-h-[60vh] touch-pan-y overflow-auto rounded-xl bg-deepest p-3 font-mono text-sm leading-relaxed whitespace-pre-wrap text-aqua-light">{#each m.logs as l, i (i)}<span class="text-muted">{new Date(l.ts).toLocaleTimeString('en-PH')}</span>  {l.text}
+			<pre use:scrollEnd class="max-h-[60vh] min-h-0 touch-pan-y overflow-auto rounded-xl wide:max-h-none wide:flex-1 bg-deepest p-3 font-mono text-sm leading-relaxed whitespace-pre-wrap text-aqua-light">{#each m.logs as l, i (i)}<span class="text-muted">{new Date(l.ts).toLocaleTimeString('en-PH')}</span>  {l.text}
 {/each}</pre>
 		{/if}
 	</section>

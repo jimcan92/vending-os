@@ -5,6 +5,7 @@
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import BrandBadge from '#lib/components/BrandBadge.svelte';
 	import { staffPost } from '#lib/staff-client.ts';
+	import { staffLeave } from '#lib/staff-leave.svelte.ts';
 	import { setLiveSettings } from '#lib/live.svelte.ts';
 	import type { LayoutProps } from './$types';
 
@@ -35,7 +36,11 @@
 
 	async function exit(reason: string) {
 		if (exiting) return;
+		// Unsaved edits: ask on a manual exit; the idle/expired exits discard them.
+		if (reason === 'exit' && staffLeave.confirm && !(await staffLeave.confirm())) return;
+		if (exiting) return;
 		exiting = true;
+		staffLeave.bypass = true;
 		await staffPost('/api/staff/logout', { reason });
 		await goto('/', { replaceState: true, invalidateAll: true });
 	}

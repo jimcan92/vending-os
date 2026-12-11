@@ -38,7 +38,7 @@
 	}
 </script>
 
-<div class="mx-auto flex max-w-5xl flex-col gap-4">
+<div class="mx-auto flex w-full max-w-5xl flex-col gap-4 wide:max-w-[1600px]">
 	<div class="flex flex-wrap items-center gap-2">
 		{#each tabs as t (t.id)}
 			<button
@@ -79,7 +79,7 @@
 			Sales are not available right now ({s.err}). Is the vend-daemon running?
 		</p>
 	{:else}
-		<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+		<div class="grid grid-cols-2 gap-3 lg:grid-cols-4 wide:grid-cols-4">
 			{#each [
 				{ label: 'Cash in', value: peso(s.totals.cash_in), cls: 'text-credit' },
 				{ label: 'Sales', value: peso(s.totals.sales), cls: 'text-gold' },
@@ -93,7 +93,9 @@
 			{/each}
 		</div>
 
-		<section class="rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
+		<!-- Side by side on wide screens. -->
+		<div class="grid gap-4 wide:grid-cols-2 wide:items-start">
+		<section class="min-w-0 rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
 			<h2 class="mb-2 font-display text-2xl font-black">Per item</h2>
 			{#if s.items.length === 0}
 				<p class="text-lg text-muted">No sales in this period.</p>
@@ -116,7 +118,7 @@
 			{/if}
 		</section>
 
-		<section class="rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
+		<section class="min-w-0 rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
 			<h2 class="mb-2 font-display text-2xl font-black">Last {s.recent.length} transactions</h2>
 			{#if s.recent.length === 0}
 				<p class="text-lg text-muted">Nothing yet.</p>
@@ -142,5 +144,6 @@
 				</ul>
 			{/if}
 		</section>
+		</div>
 	{/if}
 </div>

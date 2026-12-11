@@ -15,7 +15,7 @@
 	const low = $derived(items.filter((i) => i.available && i.stock > 0 && i.stock < max).length);
 </script>
 
-<div class="flex flex-col gap-4">
+<div class="mx-auto flex w-full max-w-5xl flex-col gap-4 wide:max-w-[1600px]">
 	<div class="rounded-2xl border-2 border-gold/50 bg-deep/90 p-4">
 		<div class="flex flex-wrap items-center gap-3">
 			<div class="min-w-0 flex-1">
@@ -96,6 +96,11 @@
 	@media (orientation: landscape) and (min-width: 1000px) {
 		.slots {
 			grid-template-columns: repeat(5, minmax(0, 1fr));
+		}
+	}
+	@media (orientation: landscape) and (min-width: 1300px) {
+		.slots {
+			grid-template-columns: repeat(6, minmax(0, 1fr));
 		}
 	}
 	@media (orientation: landscape) and (min-width: 1600px) {

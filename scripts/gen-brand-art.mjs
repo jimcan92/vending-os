@@ -245,9 +245,16 @@ text{font-family:'AdNunito','Nunito','Noto Sans',sans-serif;}
 .s{font-weight:700;fill:${C.aquaLight};}
 .g{font-weight:900;fill:${C.gold};}`;
 const logo = readFileSync(join(root, 'static/brand/logo.webp')).toString('base64');
-const logoBadge = (cx = 540, y = 120, size = 300) =>
-	`<g><rect x="${cx - size / 2 - 22}" y="${y - 22}" width="${size + 44}" height="${size + 44}" rx="56" fill="#FFFFFF"/>
-  <image href="data:image/webp;base64,${logo}" x="${cx - size / 2}" y="${y}" width="${size}" height="${size}" preserveAspectRatio="xMidYMid meet"/></g>`;
+const logoBadge = (cx = 540, y = 120, size = 300) => {
+	// Same outer box as before; the logo sits at 78% of it so the rounded
+	// corners never clip the wordmark (matches BrandBadge.svelte).
+	const box = size + 44;
+	const img = Math.round(box * 0.78);
+	const x0 = cx - box / 2;
+	const y0 = y - 22;
+	return `<g><rect x="${x0}" y="${y0}" width="${box}" height="${box}" rx="${Math.round(box * 0.22)}" fill="#FFFFFF"/>
+  <image href="data:image/webp;base64,${logo}" x="${cx - img / 2}" y="${y0 + (box - img) / 2}" width="${img}" height="${img}" preserveAspectRatio="xMidYMid meet"/></g>`;
+};
 // Dark band so ad text is always readable over the water.
 const textPanel = (y, h) =>
 	`<rect x="60" y="${y}" width="960" height="${h}" rx="64" fill="${C.deep}" opacity="0.82"/>`;

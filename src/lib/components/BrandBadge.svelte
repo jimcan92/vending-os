@@ -5,7 +5,7 @@
 	let { class: klass = '' }: { class?: string } = $props();
 </script>
 
-<div class="rounded-[22%] bg-white p-1.5 shadow-xl shadow-deepest/40 {klass}">
+<div class="flex items-center justify-center rounded-[22%] bg-white shadow-xl shadow-deepest/40 {klass}">
 	<!-- Not draggable: a mouse hold on the logo must not start a native image drag. -->
-	<img src={brand.logo} alt="" draggable="false" class="h-full w-full object-contain select-none" />
+	<img src={brand.logo} alt="" draggable="false" class="h-[78%] w-[78%] object-contain select-none" />
 </div>

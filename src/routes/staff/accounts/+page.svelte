@@ -83,14 +83,15 @@
 	const nameOk = $derived(newName.trim().length >= 1 && newName.trim().length <= 40);
 </script>
 
-<div class="mx-auto flex max-w-4xl flex-col gap-4">
+<!-- Accounts left, audit log right on wide screens. -->
+<div class="mx-auto grid w-full max-w-4xl gap-4 wide:max-w-[1600px] wide:grid-cols-2 wide:items-start">
 	{#if message}
-		<p class="rounded-2xl border-2 p-4 text-lg font-bold {message.ok ? 'border-credit/60 text-credit' : 'border-coral/70 text-coral-ink'} bg-deep/90" role="status">
+		<p class="rounded-2xl wide:col-span-2 border-2 p-4 text-lg font-bold {message.ok ? 'border-credit/60 text-credit' : 'border-coral/70 text-coral-ink'} bg-deep/90" role="status">
 			{message.text}
 		</p>
 	{/if}
 
-	<section class="flex flex-col gap-3 rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
+	<section class="flex min-w-0 flex-col gap-3 rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
 		<div class="flex items-center justify-between gap-3">
 			<h2 class="font-display text-2xl font-black">Staff accounts</h2>
 			{#if !adding}
@@ -157,7 +158,7 @@
 		</ul>
 	</section>
 
-	<section class="rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
+	<section class="min-w-0 rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
 		<h2 class="mb-2 font-display text-2xl font-black">Audit log <span class="text-lg text-muted">(last {data.audit.length})</span></h2>
 		<ul class="flex flex-col text-lg">
 			{#each data.audit as a (a.id)}

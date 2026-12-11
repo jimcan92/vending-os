@@ -1,6 +1,9 @@
 @import 'tailwindcss';
 @import '@fontsource-variable/nunito';
 
+/* Staff pages: wide landscape screens (≥ 900 px) use side-by-side layouts. Portrait stays one column. */
+@custom-variant wide (@media (orientation: landscape) and (min-width: 900px));
+
 /*
  * Colours come from src/lib/brand.ts: the layout writes them as --brand-* variables on :root.
  * `inline` makes the utilities reference those variables directly (bg-deep/80 etc. still work).
@@ -70,4 +73,12 @@ button {
 	.reef-bg {
 		background-position: center top;
 	}
+}
+
+/* Touch kiosk: no visible scrollbars; touch and wheel scrolling still work. */
+* {
+	scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+	display: none;
 }
