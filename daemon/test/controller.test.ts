@@ -20,17 +20,17 @@ test('hello → catalog → bill → vend ok → stock decremented', async () =>
 		const events: ControllerEvent[] = [];
 		ctl.on('event', (e) => events.push(e));
 
+		assert.equal(sim.insertBill(50), true);
 		assert.equal(sim.insertBill(20), true);
-		assert.equal(sim.insertBill(20), true);
-		await waitFor(() => ctl.state.status?.credit === 40, 1000, 'credit 40');
+		await waitFor(() => ctl.state.status?.credit === 70, 1000, 'credit 70');
 
 		const r = await ctl.vend(1);
 		assert.deepEqual(r, { ok: true, slot: 1 });
 		await waitFor(() => events.some((e) => e.t === 'idle'), 1000, 'idle');
 		const ok = events.find((e) => e.t === 'vend_ok');
 		assert.ok(ok && ok.t === 'vend_ok');
-		assert.equal(ok.credit, 40 - item.price);
-		assert.equal(ctl.state.status?.credit, 40 - item.price);
+		assert.equal(ok.credit, 70 - item.price);
+		assert.equal(ctl.state.status?.credit, 70 - item.price);
 		assert.equal(ctl.state.catalog.find((i) => i.slot === 1)!.stock, item.stock - 1);
 		assert.deepEqual(
 			events.map((e) => e.t),

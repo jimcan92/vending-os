@@ -47,7 +47,7 @@ test('WS server + store end-to-end with the simulator', async () => {
 		const vends = store.recentVends();
 		assert.equal(vends.length, 2);
 		assert.equal(vends[0]!.result, 'ok');
-		assert.equal(vends[0]!.credit_after, 25);
+		assert.equal(vends[0]!.credit_after, 0);
 		assert.equal(vends[1]!.result, 'refused');
 		assert.equal(vends[1]!.reason, 'no_credit');
 		assert.ok(store.count('frames') > 5);

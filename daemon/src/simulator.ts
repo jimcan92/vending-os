@@ -36,26 +36,26 @@ const MAX_STOCK = 5;
 
 // [name, size, price]
 const PRODUCTS: [string, string, number][] = [
-	['Coke', '500mL', 25],
-	['Sprite', '500mL', 25],
-	['Royal', '500mL', 25],
-	['C2 Apple', '500mL', 30],
-	['Nature Spring', '500mL', 15],
-	['Gatorade', '500mL', 40],
-	['Kopiko 78', '240mL', 35],
-	['Zesto', '200mL', 15],
-	['Piattos', '85g', 35],
-	['Nova', '78g', 30],
-	['Chippy', '110g', 30],
-	['Oishi Prawn', '90g', 25],
-	['Cream-O', '10s', 20],
-	['SkyFlakes', '250g', 45],
-	['Rebisco', '10s', 20],
-	['Hansel', '10s', 20],
-	['Boy Bawang', '100g', 25],
-	['Clover Chips', '85g', 25],
-	['Nissin Cup', '60g', 35],
-	['Lucky Me Cup', '70g', 35]
+	['Coke', '500mL', 50],
+	['Sprite', '500mL', 50],
+	['Royal', '500mL', 50],
+	['C2 Apple', '500mL', 50],
+	['Nature Spring', '500mL', 50],
+	['Gatorade', '500mL', 100],
+	['Kopiko 78', '240mL', 50],
+	['Zesto', '200mL', 50],
+	['Piattos', '85g', 100],
+	['Nova', '78g', 50],
+	['Chippy', '110g', 50],
+	['Oishi Prawn', '90g', 50],
+	['Cream-O', '10s', 50],
+	['SkyFlakes', '250g', 100],
+	['Rebisco', '10s', 50],
+	['Hansel', '10s', 50],
+	['Boy Bawang', '100g', 50],
+	['Clover Chips', '85g', 50],
+	['Nissin Cup', '60g', 100],
+	['Lucky Me Cup', '70g', 100]
 ];
 
 /** Deterministic sample catalog: slots 5, 18, 31, 44, 57 sold out; slot 37 unavailable. */

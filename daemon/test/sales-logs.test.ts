@@ -73,10 +73,10 @@ test('sales and logs over the WebSocket, with cash in recorded from credit event
 		await reply((m) => m.t === 'event' && m.event.t === 'vend_ok');
 		await reply((m) => m.t === 'event' && m.event.t === 'idle');
 
-		// The deduction (150 → 125) must not count as cash in.
+		// The deduction (150 → 100) must not count as cash in.
 		ws.send(JSON.stringify({ t: 'sales', from: t0, to: Date.now() + 1000, id: 's1' }));
 		const r = await reply((m) => m.t === 'sales_result' && m.id === 's1');
-		assert.deepEqual(r.totals, { cash_in: 150, sales: 25, vends: 1, failed: 0 });
+		assert.deepEqual(r.totals, { cash_in: 150, sales: 50, vends: 1, failed: 0 });
 		assert.equal(r.items.length, 1);
 		assert.equal(r.items[0].slot, 1);
 		assert.equal(r.items[0].qty, 1);
