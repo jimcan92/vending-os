@@ -1,56 +1,47 @@
-# sv
+# vending-os
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+Kiosk software for the vmcu vending machine: a mini PC with a touchscreen
+replaces the DWIN display. See [docs/PLAN.md](docs/PLAN.md) for the plan and
+architecture.
 
-## Creating a project
+- `daemon/`: vend-daemon (USB link to the controller, SQLite log, WebSocket on
+  localhost). See [daemon/README.md](daemon/README.md).
+- `src/`: the customer kiosk UI (SvelteKit 3, Svelte 5, Tailwind v4,
+  adapter-node). The browser talks only to the SvelteKit server, which bridges
+  to the daemon:
+  - `GET /api/stream`: Server-Sent Events (`snapshot`, `state`, `event`)
+  - `POST /api/vend` `{slot}`
+  - `POST /api/sim/bill` `{amount}` (simulator only)
 
-If you're seeing this, you've probably already done this step. Congrats!
-
-```sh
-# create a new project
-npx sv create my-app
-```
-
-To recreate this project with the same configuration:
-
-```sh
-# recreate this project
-pnpm dlx sv@1.9.0 create --template minimal --types ts --install pnpm projects/vending-os
-```
-
-## Adding features
-
-Add features to your project with `sv add`:
+## Develop
 
 ```sh
-npx sv add
+pnpm install
+(cd daemon && pnpm dev)          # daemon with the simulator on ws://127.0.0.1:8765
+pnpm dev                         # kiosk UI
 ```
 
-For example, to add Tailwind CSS:
+`VEND_WS_PORT` sets the daemon port for both. With the simulator, a **SIM**
+button (bottom left) inserts bills.
+
+## Build and run
 
 ```sh
-npx sv add tailwindcss
+pnpm check && pnpm build
+PORT=3003 node build/index.js    # or ./start.sh
 ```
 
-## Developing
+## Branding (per client)
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+Everything client-specific is in `src/lib/brand.ts` (name, location, logo,
+palette, accepted bills, currency, welcome text, ads manifest path) plus the
+files in `static/brand/` (`logo.webp`, `reef.svg` background) and `static/ads/`.
+A new client changes only those. The current brand is Pescadores Seaview
+Suites ("Moalboal reef"): portrait first (1080x1920, 800x1280, 600x1024), also
+usable in landscape. Headings use the self-hosted Nunito variable font
+(`@fontsource-variable/nunito`), so the kiosk works offline.
 
-```sh
-npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
-```
-
-## Building
-
-To create a production version of your app:
-
-```sh
-npm run build
-```
-
-You can preview the production build with `npm run preview`.
-
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+Ads: put portrait (9:16) images/videos in `static/ads/` and list them in
+`static/ads/manifest.json` (`[{src, type: "image"|"video", durationMs?}]`).
+Product photos: `static/products/<slot>.webp` (an on-brand placeholder with the
+initials is shown when missing). Timings: `src/lib/config.ts`.

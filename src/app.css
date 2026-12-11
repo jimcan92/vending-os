@@ -1,0 +1,73 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/nunito';
+
+/*
+ * Colours come from src/lib/brand.ts: the layout writes them as --brand-* variables on :root.
+ * `inline` makes the utilities reference those variables directly (bg-deep/80 etc. still work).
+ */
+@theme inline {
+	--color-deepest: var(--brand-deepest);
+	--color-deep: var(--brand-deep);
+	--color-mid: var(--brand-mid);
+	--color-aqua: var(--brand-aqua);
+	--color-aqua-light: var(--brand-aqua-light);
+	--color-sand: var(--brand-sand);
+	--color-gold: var(--brand-gold);
+	--color-coral: var(--brand-coral);
+	--color-coral-ink: var(--brand-coral-ink);
+	--color-coral-on: var(--brand-coral-on);
+	--color-credit: var(--brand-credit);
+	--color-muted: var(--brand-muted);
+	--color-ink: #ffffff;
+	--font-sans: 'Nunito Variable', 'Noto Sans', system-ui, sans-serif;
+	--font-display: 'Nunito Variable', 'Noto Sans', system-ui, sans-serif;
+}
+
+/*
+ * One rem tracks the short side of the screen: 16px at 600px, 20px at 1080px.
+ * Spacing, text and touch targets (h-16 = 4rem >= 64px) scale with it.
+ */
+html {
+	font-size: clamp(16px, calc(0.833vmin + 11px), 22px);
+}
+
+/* Kiosk: no selection, no callouts, no zoom, no pull-to-refresh. */
+html,
+body {
+	height: 100%;
+	overflow: hidden;
+	overscroll-behavior: none;
+	background: var(--brand-deep);
+	color: #ffffff;
+	font-family: var(--font-sans);
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-touch-callout: none;
+	-webkit-tap-highlight-color: transparent;
+	touch-action: manipulation;
+}
+
+img,
+video {
+	-webkit-user-drag: none;
+	pointer-events: none;
+}
+
+button {
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+/* The reef illustration behind every screen. */
+.reef-bg {
+	background-color: var(--brand-deep);
+	background-image: var(--brand-background);
+	background-size: cover;
+	background-position: center 40%;
+}
+/* Landscape crops the portrait art hard: show the quiet top (sunbeams, sardines). */
+@media (orientation: landscape) {
+	.reef-bg {
+		background-position: center top;
+	}
+}

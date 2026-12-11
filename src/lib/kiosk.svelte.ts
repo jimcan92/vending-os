@@ -1,0 +1,259 @@
+// Client-side kiosk state, fed by the /api/stream EventSource.
+// UI state machine: attract | shop | sheet | vending | result, with offline on top.
+import { IDLE_MS, RESULT_FAILED_MS, RESULT_OK_MS, VEND_WATCHDOG_MS } from './config';
+import type { ControllerEvent, ControllerState, Item, Snapshot, VendResult } from './types';
+
+export type Mode = 'attract' | 'shop' | 'sheet' | 'vending' | 'result';
+export type View = Mode | 'connecting' | 'offline';
+
+/** Show "Connecting…" instead of "Out of service" for this long after page load. */
+const CONNECT_GRACE_MS = 4000;
+
+export type Outcome =
+	| { kind: 'ok'; slot: number; credit: number }
+	| { kind: 'failed'; slot: number; credit: number; reason: string };
+
+class Kiosk {
+	streamUp = $state(false);
+	daemonConnected = $state(false);
+	simulator = $state(false);
+	cs = $state<ControllerState | null>(null);
+
+	mode = $state<Mode>('shop');
+	/** Slot open in the product sheet. */
+	selectedSlot = $state<number | null>(null);
+	/** Slot being vended (vending/result screens). */
+	vendSlot = $state<number | null>(null);
+	vendPending = $state(false);
+	vendError = $state<string | null>(null);
+	outcome = $state<Outcome | null>(null);
+
+	credit = $derived(this.cs?.status?.credit ?? 0);
+	catalog = $derived(
+		[...(this.cs?.catalog ?? [])].sort((a, b) => a.row - b.row || a.col - b.col)
+	);
+	online = $derived(this.streamUp && this.daemonConnected && this.cs?.connected === true);
+	/** True until the first time we are online, or the grace period ends. */
+	connecting = $state(true);
+	view = $derived<View>(this.online ? this.mode : this.connecting ? 'connecting' : 'offline');
+	selected = $derived(this.findItem(this.selectedSlot));
+	vendItem = $derived(this.findItem(this.vendSlot));
+
+	private es: EventSource | null = null;
+	private lastTouch = Date.now();
+	/** When attract mode was left; the click that woke the screen is swallowed. */
+	wokeAt = 0;
+	private resultTimer: ReturnType<typeof setTimeout> | null = null;
+	private watchdog: ReturnType<typeof setTimeout> | null = null;
+	private reopenTimer: ReturnType<typeof setTimeout> | null = null;
+
+	findItem(slot: number | null): Item | null {
+		if (slot == null) return null;
+		return this.cs?.catalog.find((i) => i.slot === slot) ?? null;
+	}
+
+	/** Start the stream and the idle timer. Returns a stop function. */
+	start(): () => void {
+		this.open();
+		const idle = setInterval(() => this.checkIdle(), 1000);
+		const grace = setTimeout(() => (this.connecting = false), CONNECT_GRACE_MS);
+		return () => {
+			clearInterval(idle);
+			clearTimeout(grace);
+			this.clearResultTimer();
+			this.clearWatchdog();
+			if (this.reopenTimer) clearTimeout(this.reopenTimer);
+			this.es?.close();
+			this.es = null;
+		};
+	}
+
+	private open(): void {
+		const es = new EventSource('/api/stream');
+		this.es = es;
+		es.addEventListener('open', () => (this.streamUp = true));
+		es.addEventListener('error', () => {
+			this.streamUp = false;
+			// EventSource retries on its own unless the server answered with an error status.
+			if (es.readyState === EventSource.CLOSED && this.es === es) {
+				this.reopenTimer = setTimeout(() => this.open(), 3000);
+			}
+		});
+		es.addEventListener('snapshot', (e) => this.onSnapshot(parse<Snapshot>(e)));
+		es.addEventListener('state', (e) => this.onState(parse<Partial<ControllerState>>(e)));
+		es.addEventListener('event', (e) => this.onEvent(parse<ControllerEvent>(e)));
+	}
+
+	private onSnapshot(s: Snapshot | null): void {
+		if (!s) return;
+		this.streamUp = true;
+		this.daemonConnected = s.daemonConnected;
+		this.simulator = s.simulator;
+		if (s.state) this.cs = s.state;
+		if (this.online) this.connecting = false;
+		// We may have missed the end of a vend while disconnected.
+		if (this.mode === 'vending' && s.state?.status?.state === 'idle') this.backToShop();
+	}
+
+	private onState(patch: Partial<ControllerState> | null): void {
+		if (!patch || !this.cs) return;
+		const prevCredit = this.credit;
+		this.cs = { ...this.cs, ...patch };
+		if (this.credit > prevCredit) {
+			this.lastTouch = Date.now();
+			if (this.mode === 'attract') this.mode = 'shop';
+		}
+	}
+
+	private onEvent(ev: ControllerEvent | null): void {
+		if (!ev) return;
+		switch (ev.t) {
+			case 'vend_started':
+				this.touch();
+				this.vendSlot = ev.slot;
+				this.vendError = null;
+				this.outcome = null;
+				this.clearResultTimer();
+				this.mode = 'vending';
+				this.armWatchdog();
+				break;
+			case 'vend_ok':
+				this.showOutcome({ kind: 'ok', slot: ev.slot, credit: ev.credit }, RESULT_OK_MS);
+				break;
+			case 'vend_failed':
+				this.showOutcome(
+					{ kind: 'failed', slot: ev.slot, credit: ev.credit, reason: ev.reason },
+					RESULT_FAILED_MS
+				);
+				break;
+			case 'vend_start_failed':
+				if (this.mode === 'vending') {
+					this.clearWatchdog();
+					this.selectedSlot = ev.slot;
+					this.vendError = 'start_failed';
+					this.mode = 'sheet';
+				}
+				break;
+		}
+	}
+
+	private showOutcome(o: Outcome, ms: number): void {
+		this.touch();
+		this.clearWatchdog();
+		this.vendSlot = o.slot;
+		this.outcome = o;
+		this.selectedSlot = null;
+		this.mode = 'result';
+		this.clearResultTimer();
+		this.resultTimer = setTimeout(() => this.backToShop(), ms);
+	}
+
+	/** Any touch on the screen. */
+	touch(): void {
+		this.lastTouch = Date.now();
+		if (this.mode === 'attract') {
+			this.wokeAt = this.lastTouch;
+			this.mode = 'shop';
+		}
+	}
+
+	private checkIdle(): void {
+		if (this.mode !== 'shop' && this.mode !== 'sheet') return;
+		if (this.credit > 0 || this.vendPending) return;
+		if (Date.now() - this.lastTouch < IDLE_MS) return;
+		this.selectedSlot = null;
+		this.vendError = null;
+		this.mode = 'attract';
+	}
+
+	openItem(item: Item): void {
+		if (!item.available || item.stock <= 0) return;
+		this.selectedSlot = item.slot;
+		this.vendError = null;
+		this.mode = 'sheet';
+	}
+
+	closeSheet(): void {
+		if (this.vendPending) return;
+		this.selectedSlot = null;
+		this.vendError = null;
+		if (this.mode === 'sheet') this.mode = 'shop';
+	}
+
+	backToShop(): void {
+		this.clearResultTimer();
+		this.clearWatchdog();
+		this.outcome = null;
+		this.vendSlot = null;
+		this.selectedSlot = null;
+		this.vendError = null;
+		this.mode = 'shop';
+	}
+
+	async vend(): Promise<void> {
+		const item = this.selected;
+		if (!item || this.vendPending) return;
+		this.vendPending = true;
+		this.vendError = null;
+		try {
+			const res = await postJson<VendResult>('/api/vend', { slot: item.slot });
+			if (res.ok) {
+				// vend_started may already have moved us on.
+				if (this.mode === 'sheet') {
+					this.vendSlot = item.slot;
+					this.mode = 'vending';
+					this.armWatchdog();
+				}
+			} else {
+				this.vendError = res.err ?? 'error';
+			}
+		} finally {
+			this.vendPending = false;
+		}
+	}
+
+	async simBill(amount: number): Promise<VendResult> {
+		this.touch();
+		return postJson<VendResult>('/api/sim/bill', { amount });
+	}
+
+	private armWatchdog(): void {
+		this.clearWatchdog();
+		this.watchdog = setTimeout(() => {
+			if (this.mode === 'vending') this.backToShop();
+		}, VEND_WATCHDOG_MS);
+	}
+
+	private clearWatchdog(): void {
+		if (this.watchdog) clearTimeout(this.watchdog);
+		this.watchdog = null;
+	}
+
+	private clearResultTimer(): void {
+		if (this.resultTimer) clearTimeout(this.resultTimer);
+		this.resultTimer = null;
+	}
+}
+
+function parse<T>(e: Event): T | null {
+	try {
+		return JSON.parse((e as MessageEvent<string>).data) as T;
+	} catch {
+		return null;
+	}
+}
+
+async function postJson<T extends VendResult>(url: string, body: unknown): Promise<T> {
+	try {
+		const res = await fetch(url, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify(body)
+		});
+		return (await res.json()) as T;
+	} catch {
+		return { ok: false, err: 'timeout' } as T;
+	}
+}
+
+export const kiosk = new Kiosk();

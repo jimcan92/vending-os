@@ -1,0 +1,5 @@
+[
+	{ "src": "/ads/drinks.svg", "type": "image", "durationMs": 8000 },
+	{ "src": "/ads/snacks.svg", "type": "image", "durationMs": 8000 },
+	{ "src": "/ads/bills.svg", "type": "image", "durationMs": 8000 }
+]
