@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { kiosk } from '#lib/kiosk.svelte.ts';
-	import { brand } from '#lib/brand.ts';
+	import { live } from '#lib/live.svelte.ts';
 	import Header from './Header.svelte';
 	import ProductCard from './ProductCard.svelte';
 	import CreditBar from './CreditBar.svelte';
@@ -17,7 +17,7 @@
 					Loading products…
 				</div>
 			{:else}
-				<p class="welcome mb-3 px-1 font-display text-2xl font-extrabold text-sand">{brand.welcome}</p>
+				{#if live.settings.business.welcome}<p class="welcome mb-3 px-1 font-display text-2xl font-extrabold text-sand">{live.settings.business.welcome}</p>{/if}
 				<div class="products grid gap-3 pb-2 sm:gap-4">
 					{#each kiosk.catalog as item (item.slot)}
 						<ProductCard {item} />

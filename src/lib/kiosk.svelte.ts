@@ -1,6 +1,8 @@
 // Client-side kiosk state, fed by the /api/stream EventSource.
 // UI state machine: attract | shop | sheet | vending | result, with offline on top.
-import { IDLE_MS, RESULT_FAILED_MS, RESULT_OK_MS, VEND_WATCHDOG_MS } from './config';
+import { VEND_WATCHDOG_MS } from './config';
+import { live, setLiveSettings } from './live.svelte';
+import type { KioskSettings } from './settings';
 import type { ControllerEvent, ControllerState, Item, Snapshot, VendResult } from './types';
 
 export type Mode = 'attract' | 'shop' | 'sheet' | 'vending' | 'result';
@@ -38,6 +40,16 @@ class Kiosk {
 	view = $derived<View>(this.online ? this.mode : this.connecting ? 'connecting' : 'offline');
 	selected = $derived(this.findItem(this.selectedSlot));
 	vendItem = $derived(this.findItem(this.vendSlot));
+	/** Door switch from the controller (pending firmware: always false today). */
+	doorOpen = $derived(this.online && this.cs?.door?.open === true);
+	/** Staff mode may only be entered with no credit, no vend running, on the shop screen. */
+	canEnterStaff = $derived(
+		this.online &&
+			this.mode === 'shop' &&
+			this.credit === 0 &&
+			!this.vendPending &&
+			(this.cs?.status?.state ?? 'idle') === 'idle'
+	);
 
 	private es: EventSource | null = null;
 	private lastTouch = Date.now();
@@ -82,6 +94,7 @@ class Kiosk {
 		es.addEventListener('snapshot', (e) => this.onSnapshot(parse<Snapshot>(e)));
 		es.addEventListener('state', (e) => this.onState(parse<Partial<ControllerState>>(e)));
 		es.addEventListener('event', (e) => this.onEvent(parse<ControllerEvent>(e)));
+		es.addEventListener('settings', (e) => setLiveSettings(parse<KioskSettings>(e)));
 	}
 
 	private onSnapshot(s: Snapshot | null): void {
@@ -90,6 +103,7 @@ class Kiosk {
 		this.daemonConnected = s.daemonConnected;
 		this.simulator = s.simulator;
 		if (s.state) this.cs = s.state;
+		setLiveSettings(s.settings);
 		if (this.online) this.connecting = false;
 		// We may have missed the end of a vend while disconnected.
 		if (this.mode === 'vending' && s.state?.status?.state === 'idle') this.backToShop();
@@ -118,12 +132,12 @@ class Kiosk {
 				this.armWatchdog();
 				break;
 			case 'vend_ok':
-				this.showOutcome({ kind: 'ok', slot: ev.slot, credit: ev.credit }, RESULT_OK_MS);
+				this.showOutcome({ kind: 'ok', slot: ev.slot, credit: ev.credit }, resultMs());
 				break;
 			case 'vend_failed':
 				this.showOutcome(
 					{ kind: 'failed', slot: ev.slot, credit: ev.credit, reason: ev.reason },
-					RESULT_FAILED_MS
+					resultMs() * 2
 				);
 				break;
 			case 'vend_start_failed':
@@ -160,7 +174,8 @@ class Kiosk {
 	private checkIdle(): void {
 		if (this.mode !== 'shop' && this.mode !== 'sheet') return;
 		if (this.credit > 0 || this.vendPending) return;
-		if (Date.now() - this.lastTouch < IDLE_MS) return;
+		if (!live.settings.ads.enabled) return;
+		if (Date.now() - this.lastTouch < live.settings.screen.idleSeconds * 1000) return;
 		this.selectedSlot = null;
 		this.vendError = null;
 		this.mode = 'attract';
@@ -234,6 +249,8 @@ class Kiosk {
 		this.resultTimer = null;
 	}
 }
+
+const resultMs = () => live.settings.screen.resultSeconds * 1000;
 
 function parse<T>(e: Event): T | null {
 	try {

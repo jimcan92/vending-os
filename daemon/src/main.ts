@@ -41,7 +41,7 @@ async function main(): Promise<void> {
 	});
 	controller.on('bad', (reason) => console.warn(`[vmcu] bad frame: ${reason}`));
 
-	const server = new UiServer({ port: wsPort, controller, simulator: sim, allowedOrigins: origins });
+	const server = new UiServer({ port: wsPort, controller, simulator: sim, allowedOrigins: origins, store });
 	const bound = await server.start();
 	controller.start();
 	console.log(`[vend-daemon] ${transport.description}, db ${dbPath}, ws://127.0.0.1:${bound}`);

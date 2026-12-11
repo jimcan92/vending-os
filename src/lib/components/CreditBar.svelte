@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { kiosk } from '#lib/kiosk.svelte.ts';
-	import { brand } from '#lib/brand.ts';
+	import { live } from '#lib/live.svelte.ts';
 	import { billList, peso } from '#lib/format.ts';
 	import BillIcon from './BillIcon.svelte';
 
@@ -12,7 +12,7 @@
 >
 	<div class="flex min-w-0 items-center gap-3 sm:gap-4">
 		<div class="flex shrink-0 -space-x-3">
-			{#each brand.acceptedBills as bill, i (bill)}
+			{#each live.settings.payments.acceptedBills as bill, i (bill)}
 				<BillIcon value={bill} class="h-10 w-auto sm:h-12 drop-shadow {i % 2 ? 'rotate-6' : '-rotate-6'}" />
 			{/each}
 		</div>

@@ -2,13 +2,18 @@
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { brand } from '#lib/brand.ts';
+	import { live } from '#lib/live.svelte.ts';
+	import { applyAdSettings } from '#lib/settings.ts';
 	import { billList } from '#lib/format.ts';
 	import BrandBadge from './BrandBadge.svelte';
 
 	type Ad = { src: string; type: 'image' | 'video'; durationMs?: number };
 	const DEFAULT_MS = 8000;
 
-	let ads = $state<Ad[]>([]);
+	let manifest = $state<Ad[]>([]);
+	let broken = $state(false);
+	// Staff Settings can disable or reorder ads.
+	const ads = $derived(broken ? [] : applyAdSettings(manifest, live.settings.ads));
 	let index = $state(0);
 	let failed = $state(false);
 	let timer: ReturnType<typeof setTimeout> | null = null;
@@ -19,7 +24,7 @@
 	function onError() {
 		// Every ad broken: stop cycling and show the built-in text slide.
 		if (++errors >= ads.length) {
-			ads = [];
+			broken = true;
 			failed = true;
 			return;
 		}
@@ -49,7 +54,7 @@
 			if (!res.ok) throw new Error(String(res.status));
 			const list = (await res.json()) as unknown;
 			if (!Array.isArray(list)) throw new Error('bad manifest');
-			ads = list.filter(
+			manifest = list.filter(
 				(a): a is Ad =>
 					!!a && typeof a.src === 'string' && (a.type === 'image' || a.type === 'video')
 			);

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { kiosk } from '#lib/kiosk.svelte.ts';
+	import { live } from '#lib/live.svelte.ts';
 	import { peso, slotCode } from '#lib/format.ts';
 	import type { Item } from '#lib/types.ts';
 	import ProductImage from './ProductImage.svelte';
@@ -21,7 +22,7 @@
 >
 	<div class="relative">
 		<ProductImage {item} class="card-photo w-full text-xl {disabled ? 'opacity-35 grayscale' : ''}" />
-		{#if item.available && item.stock > 0 && item.stock <= 2}
+		{#if item.available && item.stock > 0 && item.stock <= live.settings.screen.lowStockThreshold}
 			<span class="absolute right-2 top-2 rounded-full bg-gold px-3 py-0.5 text-base font-extrabold text-deepest shadow">
 				{item.stock} left
 			</span>

@@ -6,14 +6,19 @@
 //   {t:"event", event}                    controller event (credit, vend_ok, vend_failed, …)
 //   {t:"vend_result", id?, slot, ok, err?}
 //   {t:"sim_bill_result", id?, ok, amount, err?}
-//   {t:"error", id?, err}                 bad_message | unknown_type | not_simulator
+//   {t:"sales_result", id?, from, to, totals:{cash_in, sales, vends, failed}, items:[{slot, name, qty, total}], recent:[…]}
+//   {t:"logs_result", id?, lines:[{ts, text}]}
+//   {t:"error", id?, err}                 bad_message | unknown_type | not_simulator | no_store
 // UI → daemon:
 //   {t:"vend", slot, id?}
 //   {t:"sim_bill", amount, id?}           simulator only
+//   {t:"sales", from, to, id?}            from/to: epoch ms or ISO date string, from <= to
+//   {t:"logs", limit?, id?}               limit 1…500, default 100
 import { WebSocketServer, WebSocket } from 'ws';
 import { isObject } from './protocol.js';
 import type { Controller, ControllerState, StateKey } from './controller.js';
 import type { Simulator } from './simulator.js';
+import type { Store } from './store.js';
 
 export const SIM_BILLS = [20, 50, 100, 200, 500, 1000] as const;
 
@@ -25,6 +30,18 @@ export interface ServerOptions {
 	simulator?: Simulator | null;
 	/** If non-empty, only these Origin headers may connect. */
 	allowedOrigins?: string[];
+	/** SQLite log; enables `sales` and `logs`. */
+	store?: Store | null;
+}
+
+/** Epoch ms from an integer or an ISO date string; null if invalid. */
+export function parseTime(v: unknown): number | null {
+	if (typeof v === 'number') return Number.isSafeInteger(v) && v >= 0 ? v : null;
+	if (typeof v === 'string' && v.length <= 40 && /^\d{4}-\d{2}-\d{2}/.test(v)) {
+		const t = Date.parse(v);
+		return Number.isFinite(t) && t >= 0 ? t : null;
+	}
+	return null;
 }
 
 type ReqId = string | number | undefined;
@@ -126,6 +143,33 @@ export class UiServer {
 				}
 				const ok = sim.insertBill(amount as number);
 				return send(ws, { t: 'sim_bill_result', id: reqId, amount, ok, ...(ok ? {} : { err: 'not_accepting' }) });
+			}
+			case 'sales': {
+				const store = this.opts.store;
+				if (!store) return send(ws, { t: 'error', id: reqId, err: 'no_store' });
+				const from = parseTime(msg.from);
+				const to = parseTime(msg.to);
+				if (from === null || to === null || from > to) return send(ws, { t: 'error', id: reqId, err: 'bad_message' });
+				const r = store.sales(from, to);
+				const names = new Map(this.c.state.catalog.map((i) => [i.slot, i.name]));
+				return send(ws, {
+					t: 'sales_result',
+					id: reqId,
+					from,
+					to,
+					totals: r.totals,
+					items: r.items.map((i) => ({ ...i, name: names.get(i.slot) ?? null })),
+					recent: r.recent.map((x) => ({ ...x, name: x.slot === null ? null : (names.get(x.slot) ?? null) }))
+				});
+			}
+			case 'logs': {
+				const store = this.opts.store;
+				if (!store) return send(ws, { t: 'error', id: reqId, err: 'no_store' });
+				const limit = msg.limit === undefined ? 100 : msg.limit;
+				if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > 500) {
+					return send(ws, { t: 'error', id: reqId, err: 'bad_message' });
+				}
+				return send(ws, { t: 'logs_result', id: reqId, lines: store.recentLogs(limit as number) });
 			}
 			default:
 				return send(ws, { t: 'error', id: reqId, err: 'unknown_type' });

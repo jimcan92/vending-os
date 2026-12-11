@@ -6,5 +6,5 @@
 </script>
 
 <div class="rounded-[22%] bg-white p-1.5 shadow-xl shadow-deepest/40 {klass}">
-	<img src={brand.logo} alt="{brand.name} logo" class="h-full w-full object-contain" />
+	<img src={brand.logo} alt="" class="h-full w-full object-contain" />
 </div>

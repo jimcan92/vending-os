@@ -1,7 +1,7 @@
 <script lang="ts">
 	import X from '@lucide/svelte/icons/x';
 	import { kiosk } from '#lib/kiosk.svelte.ts';
-	import { brand } from '#lib/brand.ts';
+	import { live } from '#lib/live.svelte.ts';
 	import { peso } from '#lib/format.ts';
 
 	let open = $state(false);
@@ -31,7 +31,7 @@
 			</button>
 		</div>
 		<div class="grid grid-cols-2 gap-2">
-			{#each brand.acceptedBills as amount (amount)}
+			{#each live.settings.payments.acceptedBills as amount (amount)}
 				<button
 					type="button"
 					class="h-16 rounded-xl border border-aqua/40 bg-deep text-xl font-bold active:bg-mid disabled:opacity-40"

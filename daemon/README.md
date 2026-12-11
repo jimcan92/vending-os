@@ -65,12 +65,19 @@ Daemon → UI:
   controller's refusal code (`no_credit`, `sold_out`, …) or `not_connected`,
   `timeout`, `disconnected`.
 - `{t:"sim_bill_result", id?, amount, ok, err?}`
-- `{t:"error", id?, err}` with `bad_message`, `unknown_type` or `not_simulator`.
+- `{t:"sales_result", id?, from, to, totals:{cash_in, sales, vends, failed}, items:[{slot, name, qty, total}], recent:[{ts, kind, slot, name, amount, result, reason, credit_after}]}`:
+  answer to `sales`. `cash_in` sums the bills (`cash_in` table); `sales`/`vends`
+  count `ok` vends, `failed` counts `failed` vends (refused taps are not counted).
+  `recent` is the last 50 bills and ok/failed vends in the range, newest first.
+- `{t:"logs_result", id?, lines:[{ts, text}]}`: answer to `logs`, oldest first.
+- `{t:"error", id?, err}` with `bad_message`, `unknown_type`, `not_simulator` or `no_store`.
 
 UI → daemon (an optional `id`, string or integer, is echoed back):
 
 - `{t:"vend", slot}`
 - `{t:"sim_bill", amount}`: simulator only; amount one of 20, 50, 100, 200, 500, 1000.
+- `{t:"sales", from, to}`: epoch ms or ISO date strings, `from <= to`, both inclusive.
+- `{t:"logs", limit?}`: last `limit` controller log lines, 1–500 (default 100).
 
 `vend_result.ok` only means the motor started. Wait for the `vend_ok` or
 `vend_failed` event for the outcome.
@@ -81,6 +88,9 @@ UI → daemon (an optional `id`, string or integer, is echoed back):
   except `ping` and its ack. Capped at 100k rows.
 - `vends`: `slot, price, result (ok|failed|refused), reason, credit_after, stock_after`.
 - `logs`: controller log lines (non-`~` lines). Capped at 10k rows.
+- `cash_in`: `ts, amount, credit_after`, one row per bill: a `credit` event above
+  the credit the daemon knew. Bills inserted while the daemon was not attached
+  are not seen. (Added later as a new table; existing databases gain it on start.)
 
 The controller's `/txns.json` remains the record of truth.
 

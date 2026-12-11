@@ -15,6 +15,28 @@ export interface VendRow {
 	stockAfter?: number | null;
 }
 
+export interface SalesItem {
+	slot: number;
+	qty: number;
+	total: number;
+}
+
+export interface SalesRecent {
+	ts: number;
+	kind: 'vend' | 'cash';
+	slot: number | null;
+	amount: number | null;
+	result: 'ok' | 'failed';
+	reason: string | null;
+	credit_after: number | null;
+}
+
+export interface SalesSummary {
+	totals: { cash_in: number; sales: number; vends: number; failed: number };
+	items: SalesItem[];
+	recent: SalesRecent[];
+}
+
 export interface StoreOptions {
 	/** Keep at most this many controller log lines. */
 	maxLogs?: number;
@@ -27,6 +49,7 @@ export class Store {
 	private insFrame: StatementSync;
 	private insVend: StatementSync;
 	private insLog: StatementSync;
+	private insCash: StatementSync;
 	private readonly maxLogs: number;
 	private readonly maxFrames: number;
 	private logInserts = 0;
@@ -65,12 +88,21 @@ export class Store {
 				ts INTEGER NOT NULL,
 				text TEXT NOT NULL
 			);
+			-- Bills accepted: positive credit steps seen on the link (added in v0.2; new table only).
+			CREATE TABLE IF NOT EXISTS cash_in (
+				id INTEGER PRIMARY KEY,
+				ts INTEGER NOT NULL,
+				amount INTEGER NOT NULL,
+				credit_after INTEGER
+			);
+			CREATE INDEX IF NOT EXISTS cash_in_ts ON cash_in (ts);
 		`);
 		this.insFrame = this.db.prepare('INSERT INTO frames (ts, dir, t, seq, cmd_id, raw) VALUES (?, ?, ?, ?, ?, ?)');
 		this.insVend = this.db.prepare(
 			'INSERT INTO vends (ts, slot, price, result, reason, credit_after, stock_after) VALUES (?, ?, ?, ?, ?, ?, ?)'
 		);
 		this.insLog = this.db.prepare('INSERT INTO logs (ts, text) VALUES (?, ?)');
+		this.insCash = this.db.prepare('INSERT INTO cash_in (ts, amount, credit_after) VALUES (?, ?, ?)');
 	}
 
 	frame(dir: 'rx' | 'tx', msg: Record<string, unknown>, raw: string): void {
@@ -81,6 +113,10 @@ export class Store {
 
 	vend(v: VendRow): void {
 		this.insVend.run(Date.now(), v.slot, v.price, v.result, v.reason, v.creditAfter, v.stockAfter ?? null);
+	}
+
+	cashIn(amount: number, creditAfter: number | null, ts = Date.now()): void {
+		this.insCash.run(ts, amount, creditAfter);
 	}
 
 	log(text: string): void {
@@ -97,7 +133,53 @@ export class Store {
 		return this.db.prepare('SELECT * FROM vends ORDER BY id DESC LIMIT ?').all(limit) as Record<string, unknown>[];
 	}
 
-	count(table: 'frames' | 'vends' | 'logs'): number {
+	/** Sales summary for [from, to] (epoch ms, inclusive). Refused vends are not sales. */
+	sales(from: number, to: number, recentLimit = 50): SalesSummary {
+		const one = (sql: string) => this.db.prepare(sql).get(from, to) as Record<string, number | null>;
+		const cash = one('SELECT COALESCE(SUM(amount), 0) AS v FROM cash_in WHERE ts BETWEEN ? AND ?');
+		const v = one(
+			`SELECT COALESCE(SUM(CASE WHEN result = 'ok' THEN price ELSE 0 END), 0) AS sales,
+				SUM(result = 'ok') AS vends, SUM(result = 'failed') AS failed
+			FROM vends WHERE ts BETWEEN ? AND ?`
+		);
+		const items = this.db
+			.prepare(
+				`SELECT slot, COUNT(*) AS qty, COALESCE(SUM(price), 0) AS total FROM vends
+				WHERE result = 'ok' AND ts BETWEEN ? AND ? GROUP BY slot ORDER BY total DESC, qty DESC, slot`
+			)
+			.all(from, to) as unknown as SalesItem[];
+		const recent = this.db
+			.prepare(
+				`SELECT * FROM (
+					SELECT ts, 'vend' AS kind, slot, price AS amount, result, reason, credit_after FROM vends
+						WHERE result IN ('ok','failed') AND ts BETWEEN ? AND ?
+					UNION ALL
+					SELECT ts, 'cash' AS kind, NULL, amount, 'ok', NULL, credit_after FROM cash_in WHERE ts BETWEEN ? AND ?
+				) ORDER BY ts DESC LIMIT ?`
+			)
+			.all(from, to, from, to, recentLimit) as unknown as SalesRecent[];
+		return {
+			totals: {
+				cash_in: Number(cash.v ?? 0),
+				sales: Number(v.sales ?? 0),
+				vends: Number(v.vends ?? 0),
+				failed: Number(v.failed ?? 0)
+			},
+			items: items.map((i) => ({ slot: Number(i.slot), qty: Number(i.qty), total: Number(i.total) })),
+			recent
+		};
+	}
+
+	/** Last `limit` controller log lines, oldest first. */
+	recentLogs(limit = 100): { ts: number; text: string }[] {
+		const rows = this.db.prepare('SELECT ts, text FROM logs ORDER BY id DESC LIMIT ?').all(limit) as {
+			ts: number;
+			text: string;
+		}[];
+		return rows.reverse().map((r) => ({ ts: Number(r.ts), text: String(r.text) }));
+	}
+
+	count(table: 'frames' | 'vends' | 'logs' | 'cash_in'): number {
 		const row = this.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number };
 		return Number(row.n);
 	}
@@ -124,6 +206,13 @@ export function recordController(store: Store, c: import('./controller.js').Cont
 			return;
 		}
 		if (dir === 'rx' && msg.t === 'ack' && pingIds.delete(msg.id as number)) return;
+		// A bill shows up as a credit event above the credit we knew. 'frame' fires before the
+		// controller applies the event, so c.state still holds the previous credit here.
+		if (dir === 'rx' && msg.t === 'credit' && Number.isInteger(msg.credit)) {
+			const before = c.state.status?.credit;
+			const after = msg.credit as number;
+			if (typeof before === 'number' && after > before) safe(() => store.cashIn(after - before, after));
+		}
 		safe(() => store.frame(dir, msg, raw));
 	});
 	c.on('log', (text) => safe(() => store.log(text)));

@@ -42,6 +42,17 @@ class DaemonClient {
 		return this.connected && this.simulator;
 	}
 
+	/** Door switch as reported by the controller. Always false until the firmware sends door events. */
+	get doorOpen(): boolean {
+		return this.connected && this.state?.door?.open === true;
+	}
+
+	/** Credit > 0 or a vend running: staff mode must not be entered now. */
+	get busy(): boolean {
+		const st = this.state?.status;
+		return !!st && (st.credit > 0 || st.state !== 'idle');
+	}
+
 	snapshot(): Snapshot {
 		return { daemonConnected: this.connected, simulator: this.simulator, state: this.state };
 	}

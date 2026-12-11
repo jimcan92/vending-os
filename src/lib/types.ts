@@ -44,6 +44,11 @@ export interface ControllerState {
 	catalog: Item[];
 	lastError: string | null;
 	badFrames: number;
+	/**
+	 * Door switch. Pending firmware: the controller does not send `door {open}` events yet, so
+	 * this is always absent today (treated as closed).
+	 */
+	door?: { open: boolean } | null;
 }
 
 export type ControllerEvent =
@@ -61,6 +66,8 @@ export interface Snapshot {
 	daemonConnected: boolean;
 	simulator: boolean;
 	state: ControllerState | null;
+	/** Effective kiosk settings (added by /api/stream). */
+	settings?: import('./settings').KioskSettings;
 }
 
 export interface VendResult {

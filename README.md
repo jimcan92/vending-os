@@ -12,6 +12,7 @@ architecture.
   - `GET /api/stream`: Server-Sent Events (`snapshot`, `state`, `event`)
   - `POST /api/vend` `{slot}`
   - `POST /api/sim/bill` `{amount}` (simulator only)
+  - `/staff` pages and `/api/staff/*`: staff mode (below)
 
 ## Develop
 
@@ -30,6 +31,48 @@ button (bottom left) inserts bills.
 pnpm check && pnpm build
 PORT=3003 node build/index.js    # or ./start.sh
 ```
+
+## Staff mode
+
+Hidden, PIN-protected management pages: **Sales**, **Stock** (read-only),
+**Machine**, **Settings** (owners save, staff view) and **Staff** (owners only).
+
+- **Way in (PIN):** on the shop screen, hold the header logo steadily for about
+  3 s, let go, then tap the clock within 3 s. A 6-digit PIN pad opens. Nothing
+  shows for a hold or a wrong sequence. Not offered while there is credit in the
+  machine or a vend is running.
+- **Way in (door, pending firmware):** while the controller reports the door
+  open, one short tap on the logo opens staff mode without a PIN (the server
+  checks the door state with the daemon, audits it as `door`, and the session
+  ends when the door closes). The controller does not send `door {open}` events
+  yet, so this never triggers today (`kiosk.doorOpen` is always false;
+  `POST /api/staff/door` answers `door_closed`).
+- Staff mode goes back to the shop after 60 s without a touch (warning at 50 s).
+  Sessions: httpOnly, SameSite=Strict cookie; 2 min idle, 30 min maximum.
+- 5 wrong PINs lock PIN entry for 5 min (per client and globally), doubling up
+  to 1 h. Every attempt is in the audit log (Staff page).
+
+Accounts live in `data/kiosk.db` (`KIOSK_DB`; also sessions, audit log and
+settings). There is no default PIN. Create the first owner on the machine:
+
+```sh
+node scripts/staff.mjs add --name "Jim" --role owner   # asks for the PIN twice
+node scripts/staff.mjs list
+node scripts/staff.mjs disable <id>
+node scripts/staff.mjs reset-pin <id>
+```
+
+`STAFF_REMOTE` (default `0`): staff pages and APIs answer only the kiosk itself
+(loopback address, `localhost`/`127.0.0.1` Host, no proxy headers such as
+`X-Forwarded-For` or `Cf-Connecting-Ip`); everyone else gets the normal 404
+page. `STAFF_REMOTE=1` opens them to other machines and the tunnel. **Dev only**
+(this dev server runs with it so the tunnel works); never on a real machine.
+Do not set adapter-node's `ADDRESS_HEADER` either.
+
+Settings saved in staff mode (name, location, welcome text, accepted bills,
+currency, idle/result seconds, low-stock threshold, ads on/off and order)
+override the defaults from `brand.ts`/`config.ts` and reach the customer screen
+through the `/api/stream` snapshot (`settings`) and a `settings` event.
 
 ## Branding (per client)
 

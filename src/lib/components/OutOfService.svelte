@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { kiosk } from '#lib/kiosk.svelte.ts';
-	import { brand } from '#lib/brand.ts';
+	import { live } from '#lib/live.svelte.ts';
 	import { peso } from '#lib/format.ts';
 	import BrandBadge from './BrandBadge.svelte';
 </script>
@@ -21,7 +21,7 @@
 		{/if}
 		<p class="flex items-center gap-3 text-lg text-muted">
 			<span class="size-3 rounded-full bg-gold motion-safe:animate-pulse"></span>
-			Reconnecting… · {brand.name}
+			Reconnecting… · {live.settings.business.name}
 		</p>
 	</div>
 </div>

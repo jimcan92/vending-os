@@ -1,10 +1,10 @@
-import { brand } from './brand';
+import { live } from './live.svelte';
 import type { Item } from './types';
 
-export const peso = (n: number) => `${brand.currency}${Math.round(n).toLocaleString('en-PH')}`;
+export const peso = (n: number) => `${live.settings.payments.currency}${Math.round(n).toLocaleString('en-PH')}`;
 
 /** "₱50 or ₱100" (or "₱20, ₱50 or ₱100"). */
-export function billList(bills: readonly number[] = brand.acceptedBills): string {
+export function billList(bills: readonly number[] = live.settings.payments.acceptedBills): string {
 	const parts = bills.map(peso);
 	return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} or ${parts.at(-1)}` : (parts[0] ?? '');
 }

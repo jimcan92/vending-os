@@ -1,0 +1,199 @@
+// Staff accounts and the kiosk.db schema. Plain JS so scripts/staff.mjs (run with node on
+// the machine) and the SvelteKit server share one implementation.
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+
+/** @typedef {'owner' | 'staff'} Role */
+/** @typedef {{ id: number, name: string, role: Role, created_at: number, disabled: number }} StaffRow */
+
+export const PIN_LENGTH = 6;
+const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 };
+
+/** @param {string} path */
+export function openKioskDb(path) {
+	if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+	const db = new DatabaseSync(path);
+	db.exec(`
+		PRAGMA journal_mode = WAL;
+		PRAGMA synchronous = NORMAL;
+		PRAGMA busy_timeout = 3000;
+		CREATE TABLE IF NOT EXISTS staff (
+			id INTEGER PRIMARY KEY,
+			name TEXT NOT NULL,
+			role TEXT NOT NULL CHECK (role IN ('owner','staff')),
+			pin_hash TEXT NOT NULL,
+			created_at INTEGER NOT NULL,
+			disabled INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE TABLE IF NOT EXISTS sessions (
+			token_hash TEXT PRIMARY KEY,
+			staff_id INTEGER,
+			kind TEXT NOT NULL CHECK (kind IN ('pin','door')),
+			created_at INTEGER NOT NULL,
+			last_seen INTEGER NOT NULL,
+			expires_at INTEGER NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS audit (
+			id INTEGER PRIMARY KEY,
+			ts INTEGER NOT NULL,
+			ip TEXT,
+			kind TEXT NOT NULL,
+			staff_id INTEGER,
+			detail TEXT
+		);
+		CREATE INDEX IF NOT EXISTS audit_ts ON audit (ts);
+		CREATE TABLE IF NOT EXISTS settings (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL,
+			updated_at INTEGER NOT NULL,
+			updated_by INTEGER
+		);
+		CREATE TABLE IF NOT EXISTS lockouts (
+			key TEXT PRIMARY KEY,
+			fails INTEGER NOT NULL DEFAULT 0,
+			level INTEGER NOT NULL DEFAULT 0,
+			locked_until INTEGER NOT NULL DEFAULT 0
+		);
+	`);
+	return db;
+}
+
+/** @param {unknown} pin */
+export function validPin(pin) {
+	return typeof pin === 'string' && new RegExp(`^\\d{${PIN_LENGTH}}$`).test(pin);
+}
+
+/** @param {unknown} name */
+export function validName(name) {
+	return typeof name === 'string' && name.trim().length >= 1 && name.trim().length <= 40 && !/[\u0000-\u001f]/.test(name);
+}
+
+/**
+ * @param {string} pin
+ * @param {Buffer} salt
+ * @returns {Promise<Buffer>}
+ */
+function scrypt(pin, salt) {
+	return new Promise((resolve, reject) =>
+		scryptCb(pin, salt, SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p }, (err, key) =>
+			err ? reject(err) : resolve(key)
+		)
+	);
+}
+
+/** "scrypt$N$r$p$salt$hash" (base64). @param {string} pin */
+export async function hashPin(pin) {
+	const salt = randomBytes(16);
+	const key = await scrypt(pin, salt);
+	return `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${salt.toString('base64')}$${key.toString('base64')}`;
+}
+
+/** @param {string} pin @param {string} stored */
+export async function verifyPin(pin, stored) {
+	const parts = stored.split('$');
+	if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
+	const [, n, r, p, saltB64, hashB64] = parts;
+	const expected = Buffer.from(hashB64, 'base64');
+	const key = await new Promise((resolve, reject) =>
+		scryptCb(pin, Buffer.from(saltB64, 'base64'), expected.length, { N: Number(n), r: Number(r), p: Number(p) }, (err, k) =>
+			err ? reject(err) : resolve(k)
+		)
+	);
+	return expected.length === /** @type {Buffer} */ (key).length && timingSafeEqual(expected, /** @type {Buffer} */ (key));
+}
+
+/** @param {DatabaseSync} db @returns {StaffRow[]} */
+export function listStaff(db) {
+	return /** @type {StaffRow[]} */ (
+		/** @type {unknown} */ (db.prepare('SELECT id, name, role, created_at, disabled FROM staff ORDER BY id').all())
+	);
+}
+
+/** @param {DatabaseSync} db */
+export function activeStaffCount(db) {
+	const row = /** @type {{ n: number }} */ (db.prepare('SELECT COUNT(*) AS n FROM staff WHERE disabled = 0').get());
+	return Number(row.n);
+}
+
+/**
+ * Active staff whose PIN matches. Checks every active account (no early exit), so the time
+ * taken does not depend on which account matched.
+ * @param {DatabaseSync} db @param {string} pin @param {number | null} [exceptId]
+ * @returns {Promise<StaffRow | null>}
+ */
+export async function findByPin(db, pin, exceptId = null) {
+	const rows = /** @type {(StaffRow & { pin_hash: string })[]} */ (
+		/** @type {unknown} */ (db.prepare('SELECT * FROM staff WHERE disabled = 0 ORDER BY id').all())
+	);
+	/** @type {StaffRow | null} */
+	let found = null;
+	for (const row of rows) {
+		const ok = await verifyPin(pin, row.pin_hash);
+		if (ok && row.id !== exceptId && !found) {
+			found = { id: row.id, name: row.name, role: row.role, created_at: row.created_at, disabled: row.disabled };
+		}
+	}
+	return found;
+}
+
+export class StaffError extends Error {
+	/** @param {string} code @param {string} message */
+	constructor(code, message) {
+		super(message);
+		this.code = code;
+	}
+}
+
+/**
+ * @param {DatabaseSync} db
+ * @param {{ name: string, role: Role, pin: string }} input
+ * @returns {Promise<number>} new id
+ */
+export async function addStaff(db, { name, role, pin }) {
+	if (!validName(name)) throw new StaffError('bad_name', 'Name: 1–40 characters.');
+	if (role !== 'owner' && role !== 'staff') throw new StaffError('bad_role', 'Role must be owner or staff.');
+	if (!validPin(pin)) throw new StaffError('bad_pin', `PIN must be ${PIN_LENGTH} digits.`);
+	if (await findByPin(db, pin)) throw new StaffError('pin_taken', 'That PIN is already used. Pick another.');
+	const hash = await hashPin(pin);
+	const r = db.prepare('INSERT INTO staff (name, role, pin_hash, created_at) VALUES (?, ?, ?, ?)').run(name.trim(), role, hash, Date.now());
+	return Number(r.lastInsertRowid);
+}
+
+/** @param {DatabaseSync} db @param {number} id @param {string} pin */
+export async function resetPin(db, id, pin) {
+	if (!validPin(pin)) throw new StaffError('bad_pin', `PIN must be ${PIN_LENGTH} digits.`);
+	const row = db.prepare('SELECT id FROM staff WHERE id = ?').get(id);
+	if (!row) throw new StaffError('not_found', 'No such staff account.');
+	if (await findByPin(db, pin, id)) throw new StaffError('pin_taken', 'That PIN is already used. Pick another.');
+	db.prepare('UPDATE staff SET pin_hash = ? WHERE id = ?').run(await hashPin(pin), id);
+	db.prepare('DELETE FROM sessions WHERE staff_id = ?').run(id);
+}
+
+/** @param {DatabaseSync} db @param {number} id */
+export function disableStaff(db, id) {
+	const row = /** @type {{ role: Role, disabled: number } | undefined} */ (
+		db.prepare('SELECT role, disabled FROM staff WHERE id = ?').get(id)
+	);
+	if (!row) throw new StaffError('not_found', 'No such staff account.');
+	if (row.disabled) return;
+	if (row.role === 'owner') {
+		const n = /** @type {{ n: number }} */ (
+			db.prepare("SELECT COUNT(*) AS n FROM staff WHERE role = 'owner' AND disabled = 0").get()
+		);
+		if (Number(n.n) <= 1) throw new StaffError('last_owner', 'Cannot disable the last active owner.');
+	}
+	db.prepare('UPDATE staff SET disabled = 1 WHERE id = ?').run(id);
+	db.prepare('DELETE FROM sessions WHERE staff_id = ?').run(id);
+}
+
+/**
+ * @param {DatabaseSync} db
+ * @param {{ ip?: string | null, kind: string, staffId?: number | null, detail?: string | null }} e
+ */
+export function audit(db, { ip = null, kind, staffId = null, detail = null }) {
+	db.prepare('INSERT INTO audit (ts, ip, kind, staff_id, detail) VALUES (?, ?, ?, ?, ?)').run(Date.now(), ip, kind, staffId, detail);
+	// Keep the audit log bounded.
+	db.prepare('DELETE FROM audit WHERE id <= (SELECT MAX(id) FROM audit) - 20000').run();
+}

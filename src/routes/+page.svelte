@@ -8,6 +8,8 @@
 	import OutOfService from '#lib/components/OutOfService.svelte';
 	import SimPanel from '#lib/components/SimPanel.svelte';
 	import BrandBadge from '#lib/components/BrandBadge.svelte';
+	import PinPad from '#lib/components/PinPad.svelte';
+	import { staffEntry } from '#lib/staff-entry.svelte.ts';
 
 	let mounted = $state(false);
 
@@ -44,6 +46,27 @@
 		{#if kiosk.view === 'sheet' && kiosk.selected}
 			<ProductSheet item={kiosk.selected} />
 		{/if}
+	{/if}
+
+	{#if staffEntry.pad === 'pin'}
+		<PinPad
+			title="Staff PIN"
+			subtitle="Enter your 6-digit PIN"
+			locked={staffEntry.locked}
+			onsubmit={(pin) => staffEntry.submitPin(pin)}
+			oncancel={() => staffEntry.closePad()}
+		/>
+	{:else if staffEntry.pad === 'nostaff'}
+		<div class="fixed inset-0 z-50 grid place-items-center bg-deepest/95 p-6 text-center">
+			<div class="flex max-w-xl flex-col items-center gap-6">
+				<p class="font-display text-3xl font-black">No staff accounts yet — set one up on the machine.</p>
+				<button
+					type="button"
+					class="h-20 rounded-2xl border-2 border-aqua/40 px-12 text-2xl font-bold text-aqua-light active:bg-mid/50"
+					onclick={() => staffEntry.closePad()}>OK</button
+				>
+			</div>
+		</div>
 	{/if}
 
 	{#if mounted && kiosk.simulator && kiosk.daemonConnected}
