@@ -6,7 +6,6 @@
 	import ProductSheet from '#lib/components/ProductSheet.svelte';
 	import VendScreen from '#lib/components/VendScreen.svelte';
 	import OutOfService from '#lib/components/OutOfService.svelte';
-	import SimPanel from '#lib/components/SimPanel.svelte';
 	import BrandBadge from '#lib/components/BrandBadge.svelte';
 	import PinPad from '#lib/components/PinPad.svelte';
 	import { staffEntry } from '#lib/staff-entry.svelte.ts';
@@ -79,9 +78,5 @@
 				{staffEntry.hint}
 			</p>
 		</div>
-	{/if}
-
-	{#if mounted && kiosk.simulator && kiosk.daemonConnected}
-		<SimPanel />
 	{/if}
 </main>

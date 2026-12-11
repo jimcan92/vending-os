@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import BrandBadge from '#lib/components/BrandBadge.svelte';
+	import ScrollArea from '#lib/components/ScrollArea.svelte';
 	import { staffPost } from '#lib/staff-client.ts';
 	import { staffLeave } from '#lib/staff-leave.svelte.ts';
 	import { setLiveSettings } from '#lib/live.svelte.ts';
@@ -103,9 +104,9 @@
 		</button>
 	</header>
 
-	<main class="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain bg-deepest/55 p-3 sm:p-4">
+	<ScrollArea tag="main" class="flex-1 bg-deepest/55" scrollClass="p-3 sm:p-4">
 		{@render children()}
-	</main>
+	</ScrollArea>
 
 	<nav class="grid shrink-0 border-t-2 border-aqua/40 bg-deepest/95" style="grid-template-columns: repeat({tabs.length}, minmax(0, 1fr))">
 		{#each tabs as t (t.href)}

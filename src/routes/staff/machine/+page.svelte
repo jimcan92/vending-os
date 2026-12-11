@@ -2,6 +2,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { staffPost } from '#lib/staff-client.ts';
 	import { peso } from '#lib/format.ts';
+	import ScrollArea from '#lib/components/ScrollArea.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -36,11 +37,6 @@
 		['Bad frames', String(st?.badFrames ?? 0), st ? st.badFrames === 0 : null]
 	] as [string, string, boolean | null][]);
 
-	// Newest log lines are at the bottom: start scrolled there.
-	function scrollEnd(node: HTMLElement) {
-		node.scrollTop = node.scrollHeight;
-	}
-
 	async function backToShop() {
 		await staffPost('/api/staff/logout', { reason: 'exit' });
 		await goto('/', { replaceState: true, invalidateAll: true });
@@ -63,7 +59,8 @@
 		</button>
 	</div>
 
-	<section class="min-h-0 rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4 wide:touch-pan-y wide:overflow-y-auto">
+	<ScrollArea class="rounded-2xl border-2 border-aqua/30 bg-deep/90" scrollClass="p-4">
+		<section>
 		<h2 class="mb-2 font-display text-2xl font-black">Machine</h2>
 		<dl class="grid grid-cols-[auto_1fr] gap-x-6 text-lg">
 			{#each rows as [k, v, good] (k)}
@@ -79,7 +76,8 @@
 				</dd>
 			{/each}
 		</dl>
-	</section>
+		</section>
+	</ScrollArea>
 
 	<section class="flex min-h-0 flex-col rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
 		<h2 class="mb-2 font-display text-2xl font-black">Controller log <span class="text-lg text-muted">(last {m.logs?.length ?? 0})</span></h2>
@@ -88,8 +86,10 @@
 		{:else if m.logs.length === 0}
 			<p class="text-lg text-muted">No log lines yet.</p>
 		{:else}
-			<pre use:scrollEnd class="max-h-[60vh] min-h-0 touch-pan-y overflow-auto rounded-xl wide:max-h-none wide:flex-1 bg-deepest p-3 font-mono text-sm leading-relaxed whitespace-pre-wrap text-aqua-light">{#each m.logs as l, i (i)}<span class="text-muted">{new Date(l.ts).toLocaleTimeString('en-PH')}</span>  {l.text}
+			<ScrollArea class="max-h-[60vh] rounded-xl bg-deepest wide:max-h-none wide:flex-1" scrollClass="p-3" startAtEnd>
+				<pre class="font-mono text-sm leading-relaxed whitespace-pre-wrap text-aqua-light">{#each m.logs as l, i (i)}<span class="text-muted">{new Date(l.ts).toLocaleTimeString('en-PH')}</span>  {l.text}
 {/each}</pre>
+			</ScrollArea>
 		{/if}
 	</section>
 </div>

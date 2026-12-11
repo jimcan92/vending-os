@@ -26,6 +26,16 @@
 	}
 </script>
 
+<!-- Dev only. The toggle sits in the shop header (never over text); the panel opens below it. -->
+<button
+	type="button"
+	class="size-16 shrink-0 rounded-full border-2 border-gold bg-deepest text-lg font-black text-gold shadow-xl [@media(max-height:760px)]:size-14"
+	aria-expanded={open}
+	onclick={() => (open = !open)}
+>
+	SIM
+</button>
+
 {#if open}
 	<div class="fixed left-4 top-[8.5rem] z-40 w-80 rounded-2xl border-2 border-gold bg-deepest p-4 shadow-2xl">
 		<div class="mb-3 flex items-center justify-between">
@@ -68,12 +78,4 @@
 			<p class="mt-3 text-base text-muted">{message}</p>
 		{/if}
 	</div>
-{:else}
-	<button
-		type="button"
-		class="fixed left-4 top-[8.5rem] z-40 size-16 rounded-full border-2 border-gold bg-deepest text-lg font-black text-gold shadow-xl"
-		onclick={() => (open = true)}
-	>
-		SIM
-	</button>
 {/if}

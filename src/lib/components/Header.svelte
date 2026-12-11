@@ -3,6 +3,8 @@
 	import { live } from '#lib/live.svelte.ts';
 	import { staffEntry } from '#lib/staff-entry.svelte.ts';
 	import BrandBadge from './BrandBadge.svelte';
+	import SimPanel from './SimPanel.svelte';
+	import { kiosk } from '#lib/kiosk.svelte.ts';
 
 	let now = $state(new Date());
 	onMount(() => {
@@ -34,6 +36,9 @@
 		<div class="truncate font-display text-xl font-black tracking-tight sm:text-2xl lg:text-3xl">{biz.name}</div>
 		<div class="truncate text-lg font-semibold text-aqua-light">{biz.location}</div>
 	</div>
+	{#if kiosk.simulator && kiosk.daemonConnected}
+		<SimPanel />
+	{/if}
 	<button
 		type="button"
 		tabindex="-1"

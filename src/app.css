@@ -82,3 +82,43 @@ button {
 *::-webkit-scrollbar {
 	display: none;
 }
+
+/* Scroll areas (ScrollArea.svelte): content softly fades at an edge with more to see.
+   A mask, so nothing is painted over the content; it fades in/out with the scroll position. */
+@property --fade-top {
+	syntax: '<length>';
+	inherits: false;
+	initial-value: 0px;
+}
+@property --fade-bottom {
+	syntax: '<length>';
+	inherits: false;
+	initial-value: 0px;
+}
+.scroll-area {
+	--fade-top: 0px;
+	--fade-bottom: 0px;
+	-webkit-mask-image: linear-gradient(
+		to bottom,
+		rgb(0 0 0 / 0.3) 0,
+		#000 var(--fade-top),
+		#000 calc(100% - var(--fade-bottom)),
+		rgb(0 0 0 / 0.3) 100%
+	);
+	mask-image: linear-gradient(
+		to bottom,
+		rgb(0 0 0 / 0.3) 0,
+		#000 var(--fade-top),
+		#000 calc(100% - var(--fade-bottom)),
+		rgb(0 0 0 / 0.3) 100%
+	);
+	transition:
+		--fade-top 250ms ease,
+		--fade-bottom 250ms ease;
+}
+.scroll-area.fade-top {
+	--fade-top: 2.5rem;
+}
+.scroll-area.fade-bottom {
+	--fade-bottom: 2.5rem;
+}
