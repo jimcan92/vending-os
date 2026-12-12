@@ -170,6 +170,14 @@ export function readSession(event: RequestEvent): StaffSession | null {
 	return session;
 }
 
+/** A staff member is signed in right now (a live PIN session): staff mode is open. */
+export function staffModeActive(now = Date.now()): boolean {
+	const r = db()
+		.prepare("SELECT COUNT(*) AS n FROM sessions WHERE kind = 'pin' AND staff_id IS NOT NULL AND expires_at > ? AND last_seen > ?")
+		.get(now, now - SESSION_IDLE_MS) as { n: number };
+	return Number(r.n) > 0;
+}
+
 export function endSession(event: RequestEvent): void {
 	const token = event.cookies.get(SESSION_COOKIE);
 	if (token) db().prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha(token));

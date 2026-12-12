@@ -11,16 +11,33 @@ export interface AdSetting {
 	enabled: boolean;
 }
 
+/** Colours the owner can pick for the RGB light (kept short on purpose). */
+export const LIGHT_PALETTE = [
+	{ name: 'Aqua', hex: '#00C8D7' },
+	{ name: 'Green', hex: '#20D060' },
+	{ name: 'Gold', hex: '#FFB000' },
+	{ name: 'Coral', hex: '#FF5A4A' },
+	{ name: 'White', hex: '#FFFFFF' },
+	{ name: 'Blue', hex: '#2E6BFF' },
+	{ name: 'Purple', hex: '#9A4DFF' },
+	{ name: 'Pink', hex: '#FF4FA3' }
+] as const;
+
+export const LIGHT_CUES = ['idle', 'credit', 'vending', 'fault', 'staff'] as const;
+export type LightCue = (typeof LIGHT_CUES)[number];
+
 export interface KioskSettings {
 	business: { name: string; shortName: string; location: string; welcome: string };
 	payments: { acceptedBills: number[]; currency: string };
 	screen: { idleSeconds: number; resultSeconds: number; lowStockThreshold: number };
 	/** `items`: manifest ads in display order; ads not listed play after them, enabled. */
 	ads: { enabled: boolean; items: AdSetting[] };
+	/** RGB light colour per cue (from LIGHT_PALETTE), light on/off, and buzzer sounds on/off. */
+	lights: { light: boolean; sounds: boolean; colors: Record<LightCue, string> };
 }
 
 export type SettingsGroup = keyof KioskSettings;
-export const SETTINGS_GROUPS: SettingsGroup[] = ['business', 'payments', 'screen', 'ads'];
+export const SETTINGS_GROUPS: SettingsGroup[] = ['business', 'payments', 'screen', 'ads', 'lights'];
 
 export function defaultSettings(): KioskSettings {
 	return {
@@ -36,7 +53,12 @@ export function defaultSettings(): KioskSettings {
 			resultSeconds: Math.round(RESULT_OK_MS / 1000),
 			lowStockThreshold: 2
 		},
-		ads: { enabled: true, items: [] }
+		ads: { enabled: true, items: [] },
+		lights: {
+			light: true,
+			sounds: true,
+			colors: { idle: '#00C8D7', credit: '#20D060', vending: '#FFB000', fault: '#FF5A4A', staff: '#FFFFFF' }
+		}
 	};
 }
 
@@ -103,6 +125,19 @@ export function validateGroup<G extends SettingsGroup>(group: G, v: unknown): Ki
 				items.push({ src, enabled: it.enabled });
 			}
 			return { enabled: v.enabled, items } as KioskSettings[G];
+		}
+		case 'lights': {
+			if (typeof v.light !== 'boolean') throw new SettingsError('Light: on/off expected');
+			if (typeof v.sounds !== 'boolean') throw new SettingsError('Sounds: on/off expected');
+			if (!isObj(v.colors)) throw new SettingsError('Light colours: object expected');
+			const allowed = new Set<string>(LIGHT_PALETTE.map((c) => c.hex));
+			const colors = {} as Record<LightCue, string>;
+			for (const cue of LIGHT_CUES) {
+				const c = v.colors[cue];
+				if (typeof c !== 'string' || !allowed.has(c.toUpperCase())) throw new SettingsError(`Light colour (${cue}): pick one from the list`);
+				colors[cue] = c.toUpperCase();
+			}
+			return { light: v.light, sounds: v.sounds, colors } as KioskSettings[G];
 		}
 	}
 	throw new SettingsError('unknown group');

@@ -1,4 +1,5 @@
-// Client for the vmcu controller: attach, liveness, ack matching, resync, state mirror.
+// Client for the vmcu controller (host protocol v2): attach, liveness, ack matching,
+// resync, state mirror, commands. The controller is an I/O controller; products live in the kiosk.
 import { EventEmitter } from 'node:events';
 import {
 	PROTO_VERSION,
@@ -7,10 +8,13 @@ import {
 	validateControllerFrame,
 	type Ack,
 	type AckOk,
+	type BuzzSpec,
 	type CommandBody,
 	type ControllerEvent,
 	type HostCommand,
-	type Item,
+	type LastVend,
+	type LedSpec,
+	type LedTarget,
 	type Machine,
 	type Status
 } from './protocol.js';
@@ -22,19 +26,25 @@ export interface ControllerState {
 	/** `hello` acked: the controller treats us as attached. */
 	connected: boolean;
 	machine: Machine | null;
+	/** Mirror of the controller `status` (get_status + events). null until first read. */
 	status: Status | null;
-	catalog: Item[];
 	lastError: string | null;
 	/** Bad frames received (CRC/JSON/field errors). */
 	badFrames: number;
-	/**
-	 * Door switch from `door` events (proposed v1.1; only the simulator sends them today).
-	 * null = unknown (no event since attach), treated as closed.
-	 */
-	door: { open: boolean } | null;
 }
 
 export type StateKey = keyof ControllerState;
+
+/** The outcome of a host `vend`, for the sales log. */
+export interface VendOutcome {
+	slot: number;
+	price: number | null;
+	result: 'ok' | 'failed';
+	reason: string | null;
+	credit: number | null;
+	/** Learned from `status.last_vend` after a detach or lost frames, not from the live event. */
+	recovered: boolean;
+}
 
 export type ControllerEvents = {
 	/** State mirror changed; `keys` lists the top-level keys that changed. */
@@ -45,7 +55,9 @@ export type ControllerEvents = {
 	frame: [dir: 'rx' | 'tx', msg: Record<string, unknown>, raw: string];
 	log: [text: string];
 	/** A host-requested vend was refused or could not be sent. */
-	vend_refused: [slot: number, err: string];
+	vend_refused: [slot: number, price: number, err: string];
+	/** A vend ended (ok or motor fault), live or recovered from `last_vend`. */
+	vend_done: [outcome: VendOutcome];
 	bad: [reason: string, raw: string];
 };
 
@@ -66,7 +78,10 @@ export class CommandError extends Error {
 	}
 }
 
+export type CmdResult<T extends object = object> = ({ ok: true } & T) | { ok: false; err: string };
+
 type Pending = { t: string; resolve: (a: AckOk) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
+type Inflight = { kind: 'vend' | 'test'; slot: number; price: number; ackSeq: number };
 
 export class Controller extends EventEmitter<ControllerEvents> {
 	readonly opts: Required<ControllerOptions>;
@@ -75,10 +90,8 @@ export class Controller extends EventEmitter<ControllerEvents> {
 		connected: false,
 		machine: null,
 		status: null,
-		catalog: [],
 		lastError: null,
-		badFrames: 0,
-		door: null
+		badFrames: 0
 	};
 	private nextId = 1;
 	private pending = new Map<number, Pending>();
@@ -89,9 +102,11 @@ export class Controller extends EventEmitter<ControllerEvents> {
 	private missedPings = 0;
 	private resyncing = false;
 	private resyncAgain = false;
-	private catalogPending = false;
-	private catalogAgain = false;
 	private running = false;
+	/** The vend/test we started and whose result we have not seen yet. */
+	private inflight: Inflight | null = null;
+	/** What the host last asked for; re-applied after every (re-)attach. */
+	private wish: { accept: boolean; led: Partial<Record<LedTarget, LedSpec>> } = { accept: false, led: {} };
 
 	constructor(
 		private readonly transport: LineTransport,
@@ -153,23 +168,62 @@ export class Controller extends EventEmitter<ControllerEvents> {
 		});
 	}
 
-	/** Ask the controller to vend. Resolves with the ack (ok or refusal), never rejects. */
-	async vend(slot: number): Promise<{ ok: true; slot: number } | { ok: false; err: string }> {
-		let err: string;
-		if (!this.s.connected) err = 'not_connected';
-		else {
-			try {
-				await this.send({ t: 'vend', slot });
-				return { ok: true, slot };
-			} catch (e) {
-				err = e instanceof CommandError ? e.code : String(e);
-			}
+	// ---------------------------------------------------------------- commands
+
+	/** Ask the controller to take `price` from the credit and run `slot`. Never rejects. */
+	async vend(slot: number, price: number): Promise<CmdResult<{ slot: number; price: number }>> {
+		const r = await this.request({ t: 'vend', slot, price });
+		if (!r.ok) {
+			this.emit('vend_refused', slot, price, r.err);
+			return r;
 		}
-		this.emit('vend_refused', slot, err);
-		return { ok: false, err };
+		return { ok: true, slot, price };
 	}
 
-	/** Re-read status and catalog. Coalesces overlapping calls. */
+	/** Run one slot's motor with no credit involved (staff; allowed with the door open). */
+	async testMotor(slot: number): Promise<CmdResult<{ slot: number }>> {
+		const r = await this.request({ t: 'test_motor', slot });
+		return r.ok ? { ok: true, slot } : r;
+	}
+
+	/** Turn bill acceptance on/off. The wish is remembered and re-sent after a re-attach. */
+	async accept(on: boolean): Promise<CmdResult<{ accepting: boolean }>> {
+		this.wish.accept = on;
+		const r = await this.request({ t: 'accept', on });
+		if (!r.ok) return r;
+		const accepting = r.ack.accepting ?? false;
+		this.patchStatus({ accepting });
+		return { ok: true, accepting };
+	}
+
+	/** Set an LED pattern. Remembered per target and re-sent after a re-attach. */
+	async led(spec: LedSpec): Promise<CmdResult> {
+		this.wish.led[spec.target] = spec;
+		const r = await this.request({ t: 'led', ...spec });
+		return r.ok ? { ok: true } : r;
+	}
+
+	async buzz(spec: BuzzSpec): Promise<CmdResult> {
+		const r = await this.request({ t: 'buzz', ...spec } as CommandBody);
+		return r.ok ? { ok: true } : r;
+	}
+
+	/** Set credit to 0 (staff refunded by hand). `reason` ≤ 40 bytes; the kiosk logs who did it. */
+	async clearCredit(reason: string): Promise<CmdResult<{ cleared: number }>> {
+		const r = await this.request({ t: 'clear_credit', reason });
+		return r.ok ? { ok: true, cleared: r.ack.cleared ?? 0 } : r;
+	}
+
+	private async request(body: CommandBody): Promise<{ ok: true; ack: AckOk } | { ok: false; err: string }> {
+		if (!this.s.connected) return { ok: false, err: 'not_connected' };
+		try {
+			return { ok: true, ack: await this.send(body) };
+		} catch (e) {
+			return { ok: false, err: e instanceof CommandError ? e.code : String(e) };
+		}
+	}
+
+	/** Re-read status (and recover a vend result we missed). Coalesces overlapping calls. */
 	async resync(): Promise<void> {
 		if (this.resyncing) {
 			this.resyncAgain = true;
@@ -180,8 +234,10 @@ export class Controller extends EventEmitter<ControllerEvents> {
 			do {
 				this.resyncAgain = false;
 				const st = await this.send({ t: 'get_status' });
-				if (st.status) this.patch({ status: st.status });
-				await this.refreshCatalog();
+				if (st.status) {
+					this.patch({ status: st.status });
+					this.recoverInflight(st.status);
+				}
 			} while (this.resyncAgain && this.s.connected);
 		} catch (e) {
 			this.setError(`resync failed: ${(e as Error).message}`);
@@ -251,50 +307,110 @@ export class Controller extends EventEmitter<ControllerEvents> {
 		if (!p) return; // late ack after timeout
 		this.pending.delete(a.id);
 		clearTimeout(p.timer);
-		if (a.ok) p.resolve(a);
-		else {
+		if (a.ok) {
+			// Track the run synchronously: its events may be in the same serial chunk as the ack.
+			if ((p.t === 'vend' || p.t === 'test_motor') && Number.isInteger(a.slot)) {
+				const kind = p.t === 'vend' ? 'vend' : 'test';
+				this.inflight = { kind, slot: a.slot!, price: a.price ?? 0, ackSeq: a.seq };
+				this.patchStatus({ state: kind === 'vend' ? 'starting' : 'testing', slot: a.slot! });
+			}
+			p.resolve(a);
+		} else {
 			if (a.err === 'not_attached') this.onDetached('controller says not attached');
 			p.reject(new CommandError(a.err, p.t));
 		}
 	}
 
 	private onEvent(ev: ControllerEvent): void {
-		const st = this.s.status;
 		switch (ev.t) {
 			case 'credit':
-				if (st) this.patch({ status: { ...st, credit: ev.credit } });
+				this.patchStatus({ credit: ev.credit });
 				break;
-			case 'vend_started':
-				if (st) this.patch({ status: { ...st, state: 'vending', slot: ev.slot, accepting: false } });
-				break;
-			case 'vend_start_failed':
-				this.setError(`vend start failed on slot ${ev.slot}`);
-				break;
-			case 'vend_ok': {
-				if (st) this.patch({ status: { ...st, credit: ev.credit } });
-				const catalog = this.s.catalog.map((i) => (i.slot === ev.slot ? { ...i, stock: ev.stock } : i));
-				this.patch({ catalog });
-				break;
-			}
-			case 'vend_failed':
-				if (st) this.patch({ status: { ...st, state: 'fault', credit: ev.credit } });
-				this.setError(`vend failed on slot ${ev.slot}: ${ev.reason} (${ev.motor})`);
-				break;
-			case 'idle':
-				// `accepting` depends on host_required etc.; re-read status to be exact.
-				if (st) this.patch({ status: { ...st, state: 'idle', slot: 0 } });
-				void this.refreshStatus();
-				break;
-			case 'catalog_changed':
-				void this.refreshCatalog().catch((e) => this.setError(`get_catalog: ${(e as Error).message}`));
+			case 'accepting':
+				this.patchStatus({ accepting: ev.accepting });
 				break;
 			case 'door':
-				this.patch({ door: { open: ev.open } });
+				this.patchStatus({ door_open: ev.open });
 				break;
+			case 'vend_started':
+				this.patchStatus({ state: 'vending', slot: ev.slot });
+				break;
+			case 'vend_start_failed':
+				this.clearInflight('vend', ev.slot);
+				this.setError(`vend start failed on slot ${ev.slot}: ${ev.reason}`);
+				break;
+			case 'vend_ok':
+				this.patchStatus({ credit: ev.credit });
+				this.clearInflight('vend', ev.slot);
+				this.emit('vend_done', {
+					slot: ev.slot,
+					price: ev.price,
+					result: 'ok',
+					reason: null,
+					credit: ev.credit,
+					recovered: false
+				});
+				break;
+			case 'vend_failed': {
+				const price = this.inflight?.kind === 'vend' && this.inflight.slot === ev.slot ? this.inflight.price : null;
+				this.patchStatus({ state: 'fault', credit: ev.credit });
+				this.clearInflight('vend', ev.slot);
+				this.setError(`vend failed on slot ${ev.slot}: ${ev.reason} (${ev.motor})`);
+				this.emit('vend_done', {
+					slot: ev.slot,
+					price,
+					result: 'failed',
+					reason: `${ev.motor}: ${ev.reason}`,
+					credit: ev.credit,
+					recovered: false
+				});
+				break;
+			}
+			case 'test_done':
+				if (!ev.ok) this.patchStatus({ state: 'fault' });
+				this.clearInflight('test', ev.slot);
+				break;
+			case 'idle':
+				this.patchStatus({ state: 'idle', slot: 0 });
+				void this.refreshStatus(); // exact accepting + last_vend
+				break;
+			case 'bill':
 			case 'boot':
-				break; // handled as a reboot by onLine
+				break; // bill: credit event follows; boot: handled as a reboot by onLine
 		}
 		this.emit('event', ev);
+	}
+
+	private clearInflight(kind: Inflight['kind'], slot: number): void {
+		if (this.inflight?.kind === kind && this.inflight.slot === slot) this.inflight = null;
+	}
+
+	/**
+	 * After a detach, lost frames or a reboot, `status.last_vend` tells how our vend ended.
+	 * A result with seq >= the vend ack's seq for the same slot is ours.
+	 */
+	private recoverInflight(st: Status): void {
+		const f = this.inflight;
+		if (!f) return;
+		if (st.state !== 'idle' && st.state !== 'fault') return; // still running: live events will come
+		const lv: LastVend | null | undefined = st.last_vend;
+		if (!lv || lv.slot !== f.slot || lv.seq < f.ackSeq) {
+			this.inflight = null;
+			this.setError(`${f.kind} on slot ${f.slot}: outcome unknown (controller lost it)`);
+			return;
+		}
+		this.inflight = null;
+		if (f.kind !== 'vend') return;
+		if (lv.result === 'ok' || lv.result === 'failed') {
+			this.emit('vend_done', {
+				slot: f.slot,
+				price: lv.price || f.price,
+				result: lv.result,
+				reason: lv.result === 'failed' ? 'recovered: failed' : null,
+				credit: st.credit,
+				recovered: true
+			});
+		}
 	}
 
 	private onReboot(why: string): void {
@@ -305,8 +421,6 @@ export class Controller extends EventEmitter<ControllerEvents> {
 	/** We lost attachment: stop pinging, fail commands, say hello again. */
 	private onDetached(why: string): void {
 		if (this.s.connected) this.patch({ connected: false, lastError: why });
-		// Door state is unknown until the controller reports it again.
-		if (this.s.door) this.patch({ door: null });
 		this.stopPing();
 		this.attach();
 	}
@@ -319,13 +433,14 @@ export class Controller extends EventEmitter<ControllerEvents> {
 		this.helloTimer = null;
 		this.helloInFlight = true;
 		this.send({ t: 'hello', proto: PROTO_VERSION })
-			.then((ack) => {
+			.then(async (ack) => {
 				this.helloInFlight = false;
 				if (!ack.machine) throw new CommandError('hello ack without machine', 'hello');
 				this.missedPings = 0;
 				this.patch({ connected: true, machine: ack.machine, lastError: null });
 				this.startPing();
-				void this.resync();
+				await this.resync();
+				await this.reapplyWishes();
 			})
 			.catch((e: Error) => {
 				this.helloInFlight = false;
@@ -337,6 +452,17 @@ export class Controller extends EventEmitter<ControllerEvents> {
 					}, this.opts.helloRetryMs);
 				}
 			});
+	}
+
+	/** Acceptance starts off after every hello and the offline light shows: restore the host's wishes. */
+	private async reapplyWishes(): Promise<void> {
+		for (const spec of Object.values(this.wish.led)) {
+			if (spec && this.s.connected) await this.request({ t: 'led', ...spec });
+		}
+		if (this.wish.accept && this.s.connected) {
+			const r = await this.request({ t: 'accept', on: true });
+			if (r.ok && r.ack.accepting !== undefined) this.patchStatus({ accepting: r.ack.accepting });
+		}
 	}
 
 	private startPing(): void {
@@ -369,23 +495,6 @@ export class Controller extends EventEmitter<ControllerEvents> {
 		}
 	}
 
-	private async refreshCatalog(): Promise<void> {
-		if (this.catalogPending) {
-			this.catalogAgain = true; // a change arrived mid-fetch: read once more
-			return;
-		}
-		this.catalogPending = true;
-		try {
-			do {
-				this.catalogAgain = false;
-				const a = await this.send({ t: 'get_catalog' });
-				if (a.items) this.patch({ catalog: a.items });
-			} while (this.catalogAgain && this.s.connected);
-		} finally {
-			this.catalogPending = false;
-		}
-	}
-
 	// ---------------------------------------------------------------- helpers
 
 	private allocId(): number {
@@ -412,6 +521,10 @@ export class Controller extends EventEmitter<ControllerEvents> {
 
 	private setError(msg: string): void {
 		this.patch({ lastError: msg });
+	}
+
+	private patchStatus(p: Partial<Status>): void {
+		if (this.s.status) this.patch({ status: { ...this.s.status, ...p } });
 	}
 
 	private patch(p: Partial<ControllerState>): void {

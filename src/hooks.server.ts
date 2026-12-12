@@ -1,5 +1,20 @@
 import type { Handle } from '@sveltejs/kit/hooks';
+import { building } from '$app/env';
 import { readSession, staffAllowed } from '#lib/server/staff.ts';
+import { brain } from '#lib/server/kiosk-brain.ts';
+import { daemon } from '#lib/server/daemon.ts';
+
+// Connect to the daemon and run the accept/LED/buzzer/stock logic from server start,
+// not only once the first page is requested.
+if (!building) {
+	brain();
+	// On stop, drop the daemon link at once: a stopping server must not take stock off for a
+	// vend a second time, and the open socket would otherwise keep the process alive.
+	const stop = () => daemon().stop();
+	process.once('SIGTERM', stop);
+	process.once('SIGINT', stop);
+	process.once('sveltekit:shutdown', stop);
+}
 
 const isStaffPage = (p: string) => p === '/staff' || p.startsWith('/staff/');
 const isStaffApi = (p: string) => p === '/api/staff' || p.startsWith('/api/staff/');

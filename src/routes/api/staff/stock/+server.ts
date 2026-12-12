@@ -1,0 +1,62 @@
+import { json } from '@sveltejs/kit';
+import type { RequestHandler } from './$types';
+import { daemon } from '#lib/server/daemon.ts';
+import { allItems, fillToMax, getProduct, ProductError, setStock, validSlot } from '#lib/server/products.ts';
+import { auditEvent } from '#lib/server/staff.ts';
+import { staffPost } from '#lib/server/staff-api.ts';
+
+/**
+ * Refill (owner and staff).
+ * {action:"set", slot, stock} · {action:"add", slot, by: -1|1} · {action:"fill", slot}
+ * {action:"fill_all"} · {action:"fill_row", row}
+ */
+export const POST: RequestHandler = async (event) => {
+	const r = await staffPost(event);
+	if (r instanceof Response) return r;
+	const { body, staff } = r;
+	const m = daemon().controllerState?.machine ?? null;
+	const cols = m?.cols ?? 10;
+	try {
+		switch (body.action) {
+			case 'set':
+			case 'add':
+			case 'fill': {
+				if (!validSlot(body.slot)) return json({ ok: false, err: 'bad_slot' }, { status: 400 });
+				const p = getProduct(body.slot);
+				if (!p) return json({ ok: false, err: 'bad_slot' }, { status: 400 });
+				let want: number;
+				if (body.action === 'fill') want = p.max_stock;
+				else if (body.action === 'add') {
+					if (body.by !== 1 && body.by !== -1) return json({ ok: false, err: 'bad_by' }, { status: 400 });
+					want = p.stock + body.by;
+				} else {
+					if (!Number.isInteger(body.stock)) return json({ ok: false, err: 'bad_stock' }, { status: 400 });
+					want = body.stock as number;
+				}
+				const ch = setStock(body.slot, want, staff.staffId);
+				if (ch) auditEvent(event, 'stock_set', `slot ${body.slot}: ${ch[0]} → ${ch[1]}`);
+				break;
+			}
+			case 'fill_all': {
+				const done = fillToMax(staff.staffId);
+				auditEvent(event, 'stock_fill_all', `${done.length} slots filled`);
+				break;
+			}
+			case 'fill_row': {
+				const row = body.row;
+				if (!Number.isInteger(row) || (row as number) < 1 || (row as number) > 99) {
+					return json({ ok: false, err: 'bad_row' }, { status: 400 });
+				}
+				const done = fillToMax(staff.staffId, { row: row as number, cols });
+				auditEvent(event, 'stock_fill_row', `row ${String.fromCharCode(64 + (row as number))}: ${done.length} slots filled`);
+				break;
+			}
+			default:
+				return json({ ok: false, err: 'bad_action' }, { status: 400 });
+		}
+	} catch (e) {
+		if (e instanceof ProductError) return json({ ok: false, err: 'invalid', message: e.message }, { status: 400 });
+		throw e;
+	}
+	return json({ ok: true, items: allItems(m) });
+};

@@ -1,5 +1,6 @@
 // Local SQLite log of the controller link (node:sqlite, no native npm deps).
-// The controller keeps /txns.json as the record of truth; this is a mirror.
+// Protocol v2: the controller keeps only credit; this log is the sales record on the PC.
+// Migrations are additive only (CREATE ... IF NOT EXISTS, ADD COLUMN); data is never dropped.
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
@@ -80,7 +81,7 @@ export class Store {
 				result TEXT NOT NULL CHECK (result IN ('ok','failed','refused')),
 				reason TEXT,
 				credit_after INTEGER,
-				stock_after INTEGER
+				stock_after INTEGER -- v1 only (controller stock); NULL from protocol v2 on
 			);
 			CREATE INDEX IF NOT EXISTS vends_ts ON vends (ts);
 			CREATE TABLE IF NOT EXISTS logs (
@@ -189,7 +190,11 @@ export class Store {
 	}
 }
 
-/** Mirror controller traffic into the store. Pings and their acks are skipped (noise). */
+/**
+ * Mirror controller traffic into the store. Pings and their acks are skipped (noise).
+ * Bills come from `bill` events; vends from the controller's `vend_done` / `vend_refused`
+ * (slot + price only: the kiosk owns product names and joins them).
+ */
 export function recordController(store: Store, c: import('./controller.js').Controller): void {
 	const pingIds = new Set<number>();
 	const safe = (fn: () => void) => {
@@ -206,30 +211,20 @@ export function recordController(store: Store, c: import('./controller.js').Cont
 			return;
 		}
 		if (dir === 'rx' && msg.t === 'ack' && pingIds.delete(msg.id as number)) return;
-		// A bill shows up as a credit event above the credit we knew. 'frame' fires before the
-		// controller applies the event, so c.state still holds the previous credit here.
-		if (dir === 'rx' && msg.t === 'credit' && Number.isInteger(msg.credit)) {
-			const before = c.state.status?.credit;
-			const after = msg.credit as number;
-			if (typeof before === 'number' && after > before) safe(() => store.cashIn(after - before, after));
-		}
 		safe(() => store.frame(dir, msg, raw));
 	});
 	c.on('log', (text) => safe(() => store.log(text)));
 	c.on('event', (ev) => {
-		if (ev.t === 'vend_ok') {
-			safe(() =>
-				store.vend({ slot: ev.slot, price: ev.price, result: 'ok', reason: null, creditAfter: ev.credit, stockAfter: ev.stock })
-			);
-		} else if (ev.t === 'vend_failed') {
-			const price = c.state.catalog.find((i) => i.slot === ev.slot)?.price ?? null;
-			safe(() =>
-				store.vend({ slot: ev.slot, price, result: 'failed', reason: `${ev.motor}: ${ev.reason}`, creditAfter: ev.credit })
-			);
+		// The `credit` event follows the `bill`, so the mirror still holds the credit before it.
+		if (ev.t === 'bill') {
+			const before = c.state.status?.credit;
+			safe(() => store.cashIn(ev.amount, typeof before === 'number' ? before + ev.amount : null));
 		}
 	});
-	c.on('vend_refused', (slot, err) => {
-		const price = c.state.catalog.find((i) => i.slot === slot)?.price ?? null;
-		safe(() => store.vend({ slot, price, result: 'refused', reason: err, creditAfter: c.state.status?.credit ?? null }));
-	});
+	c.on('vend_done', (v) =>
+		safe(() => store.vend({ slot: v.slot, price: v.price, result: v.result, reason: v.reason, creditAfter: v.credit }))
+	);
+	c.on('vend_refused', (slot, price, err) =>
+		safe(() => store.vend({ slot, price, result: 'refused', reason: err, creditAfter: c.state.status?.credit ?? null }))
+	);
 }

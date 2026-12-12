@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { portal } from '#lib/portal.ts';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import Minus from '@lucide/svelte/icons/minus';
@@ -6,7 +7,17 @@
 	import { onMount } from 'svelte';
 	import { beforeNavigate, goto, invalidateAll, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { BILL_OPTIONS, SETTINGS_GROUPS, type AdSetting, type KioskSettings, type SettingsGroup } from '#lib/settings.ts';
+	import {
+		BILL_OPTIONS,
+		LIGHT_CUES,
+		LIGHT_PALETTE,
+		SETTINGS_GROUPS,
+		type AdSetting,
+		type KioskSettings,
+		type LightCue,
+		type SettingsGroup
+	} from '#lib/settings.ts';
+	import LedDot from '#lib/components/LedDot.svelte';
 	import { staffPost } from '#lib/staff-client.ts';
 	import { setLiveSettings } from '#lib/live.svelte.ts';
 	import { staffLeave } from '#lib/staff-leave.svelte.ts';
@@ -18,7 +29,15 @@
 		business: 'Business',
 		payments: 'Payments',
 		screen: 'Screen',
-		ads: 'Ads'
+		ads: 'Ads',
+		lights: 'Lights and sound'
+	};
+	const CUE_LABEL: Record<LightCue, string> = {
+		idle: 'Waiting for a customer (slow pulse)',
+		credit: 'Credit inserted (steady)',
+		vending: 'Vending (fast blink)',
+		fault: 'Motor fault (blink)',
+		staff: 'Staff mode (steady)'
 	};
 	const isGroup = (g: string | null): g is SettingsGroup => SETTINGS_GROUPS.includes(g as SettingsGroup);
 
@@ -143,11 +162,11 @@
 
 <div class="mx-auto grid w-full max-w-5xl gap-4 {ro ? 'pb-4' : 'pb-28'} wide:max-w-[1600px] wide:grid-cols-[16rem_minmax(0,1fr)] wide:items-start">
 	<!-- Groups: chips under the header in portrait, a vertical list on wide screens. -->
-	<nav class="grid grid-cols-4 gap-2 wide:sticky wide:top-0 wide:grid-cols-1" aria-label="Settings groups">
+	<nav class="grid grid-cols-5 gap-2 wide:sticky wide:top-0 wide:grid-cols-1" aria-label="Settings groups">
 		{#each SETTINGS_GROUPS as g (g)}
 			<button
 				type="button"
-				class="relative flex h-16 items-center justify-center gap-2 rounded-2xl border-2 px-3 text-xl font-bold wide:justify-start wide:px-5 {group === g
+				class="relative flex h-16 items-center justify-center gap-2 rounded-2xl border-2 px-3 text-center text-xl leading-tight font-bold wide:justify-start wide:text-left wide:px-5 {group === g
 					? 'border-gold bg-deep text-gold'
 					: 'border-aqua/30 bg-deepest/70 text-aqua-light active:bg-mid/50'}"
 				aria-current={group === g ? 'true' : undefined}
@@ -214,6 +233,57 @@
 				</div>
 			{/each}
 		</section>
+		{:else if group === 'lights'}
+		<section class="flex flex-col gap-3 rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
+			<h2 class="font-display text-2xl font-black">Lights and sound</h2>
+			<div class="grid gap-2 wide:grid-cols-2">
+				{#each [{ key: 'light', label: 'Front light (RGB)' }, { key: 'sounds', label: 'Beeps (bill, sale, error, staff)' }] as t (t.key)}
+					{@const on = form.lights[t.key as 'light' | 'sounds']}
+					<button
+						type="button"
+						role="switch"
+						aria-checked={on}
+						class="flex h-16 items-center justify-between rounded-xl border-2 px-4 text-xl font-bold {on
+							? 'border-credit text-credit'
+							: 'border-aqua/30 text-muted'}"
+						onclick={() => (form.lights[t.key as 'light' | 'sounds'] = !on)}
+					>
+						{t.label} <span>{on ? 'On' : 'Off'}</span>
+					</button>
+				{/each}
+			</div>
+			<div class="flex flex-col gap-3 {form.lights.light ? '' : 'opacity-50'}">
+				{#each LIGHT_CUES as cue (cue)}
+					<div class="flex flex-col gap-2 border-t border-aqua/15 pt-3 wide:flex-row wide:items-center">
+						<span class="flex items-center gap-3 text-lg text-aqua-light wide:w-80 wide:shrink-0">
+							<LedDot
+								mode={cue === 'idle' ? 'pulse' : cue === 'vending' || cue === 'fault' ? 'blink' : 'on'}
+								color={form.lights.colors[cue]}
+								period={cue === 'idle' ? 3000 : cue === 'vending' ? 300 : 1000}
+								class="size-8"
+							/>
+							{CUE_LABEL[cue]}
+						</span>
+						<div class="grid flex-1 grid-cols-8 gap-2" role="radiogroup" aria-label="{CUE_LABEL[cue]} colour">
+							{#each LIGHT_PALETTE as c (c.hex)}
+								{@const picked = form.lights.colors[cue] === c.hex}
+								<button
+									type="button"
+									role="radio"
+									aria-checked={picked}
+									aria-label={c.name}
+									title={c.name}
+									class="h-14 rounded-xl border-4 {picked ? 'border-gold' : 'border-transparent'}"
+									style="background: {c.hex}"
+									onclick={() => (form.lights.colors[cue] = c.hex)}
+								></button>
+							{/each}
+						</div>
+					</div>
+				{/each}
+			</div>
+			<p class="text-base text-muted">The small status light is on whenever the kiosk is connected. With no kiosk, the controller shows its own red "offline" light.</p>
+		</section>
 		{:else}
 		<section class="flex flex-col gap-3 rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
 			<h2 class="font-display text-2xl font-black">Ads</h2>
@@ -272,7 +342,7 @@
 {/if}
 
 {#if ask}
-	<div class="fixed inset-0 z-50 grid place-items-center bg-deepest/85 p-6" role="dialog" aria-modal="true" aria-label="Discard changes?">
+	<div {@attach portal} class="fixed inset-0 z-50 grid place-items-center bg-deepest/85 p-6" role="dialog" aria-modal="true" aria-label="Discard changes?">
 		<div class="flex w-full max-w-lg flex-col gap-5 rounded-3xl border-2 border-gold/70 bg-deep p-8 text-center">
 			<p class="font-display text-4xl font-black">Discard changes?</p>
 			<p class="text-xl text-aqua-light">Unsaved: {[...dirtyGroups].map((g) => GROUP_LABEL[g]).join(', ')}</p>

@@ -4,17 +4,23 @@
 
 	let { item, class: klass = '' }: { item: Item; class?: string } = $props();
 
-	// Product photo by slot: static/products/<slot>.png (background removed), else .webp, else the
-	// initials placeholder. Remember what is missing across remounts so we do not re-request it.
-	const EXTS = ['png', 'webp'] as const;
-	const tried = ((globalThis as { __photoTry?: Map<number, number> }).__photoTry ??= new Map());
-	let attempt = $state<{ slot: number; i: number } | null>(null);
-	const index = $derived(attempt?.slot === item.slot ? attempt.i : (tried.get(item.slot) ?? 0));
-	const src = $derived(index < EXTS.length ? `/products/${item.slot}.${EXTS[index]}` : null);
+	// Product photo: the uploaded one (item.image), else the sample picture in
+	// static/products/<slot>.png or .webp, else the initials placeholder. Remember what is
+	// missing across remounts so we do not re-request it.
+	const candidates = $derived([
+		...(item.image ? [item.image] : []),
+		`/products/${item.slot}.png`,
+		`/products/${item.slot}.webp`
+	]);
+	const key = $derived(candidates.join('|'));
+	const tried = ((globalThis as { __photoTry?: Map<string, number> }).__photoTry ??= new Map());
+	let attempt = $state<{ key: string; i: number } | null>(null);
+	const index = $derived(attempt?.key === key ? attempt.i : (tried.get(key) ?? 0));
+	const src = $derived(index < candidates.length ? candidates[index] : null);
 	function failed() {
 		const next = index + 1;
-		tried.set(item.slot, next);
-		attempt = { slot: item.slot, i: next };
+		tried.set(key, next);
+		attempt = { key, i: next };
 	}
 	// Placeholder tiles stay in the teal family; the name only shifts the wave a little.
 	const shift = $derived(hueOf(item.name) % 3);

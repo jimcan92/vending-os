@@ -57,6 +57,20 @@ export function openKioskDb(path) {
 			level INTEGER NOT NULL DEFAULT 0,
 			locked_until INTEGER NOT NULL DEFAULT 0
 		);
+		-- Protocol v2: the kiosk owns products, prices and stock (the controller only runs motors).
+		-- image: file name under <KIOSK_DB dir>/products/ (uploaded photo), or NULL.
+		CREATE TABLE IF NOT EXISTS products (
+			slot INTEGER PRIMARY KEY CHECK (slot >= 1),
+			name TEXT NOT NULL DEFAULT '',
+			size TEXT NOT NULL DEFAULT '',
+			price INTEGER NOT NULL DEFAULT 0 CHECK (price >= 0),
+			enabled INTEGER NOT NULL DEFAULT 1,
+			stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
+			max_stock INTEGER NOT NULL DEFAULT 5 CHECK (max_stock >= 1),
+			image TEXT,
+			updated_at INTEGER NOT NULL,
+			updated_by INTEGER
+		);
 	`);
 	return db;
 }

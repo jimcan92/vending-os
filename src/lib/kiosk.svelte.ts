@@ -3,7 +3,7 @@
 import { VEND_WATCHDOG_MS } from './config';
 import { live, setLiveSettings } from './live.svelte';
 import type { KioskSettings } from './settings';
-import type { ControllerEvent, ControllerState, Item, Snapshot, VendResult } from './types';
+import type { ControllerEvent, ControllerState, Item, SimState, Snapshot, VendRecovered, VendResult } from './types';
 
 export type Mode = 'attract' | 'shop' | 'sheet' | 'vending' | 'result';
 export type View = Mode | 'connecting' | 'offline';
@@ -20,6 +20,14 @@ class Kiosk {
 	daemonConnected = $state(false);
 	simulator = $state(false);
 	cs = $state<ControllerState | null>(null);
+	/** Shop catalog from kiosk.db (the kiosk owns products in protocol v2). */
+	products = $state<Item[]>([]);
+	/** Simulator outputs (LEDs, buzzer) for the SIM panel; null on real hardware. */
+	sim = $state<SimState | null>(null);
+	/** Last buzzer sound the simulator played (sim.buzz is only set while it sounds). */
+	simLastBuzz = $state<{ pattern: string; at: number } | null>(null);
+	/** Dev: the SIM panel is open. */
+	simOpen = $state(false);
 
 	mode = $state<Mode>('shop');
 	/** Slot open in the product sheet. */
@@ -31,22 +39,23 @@ class Kiosk {
 	outcome = $state<Outcome | null>(null);
 
 	credit = $derived(this.cs?.status?.credit ?? 0);
-	catalog = $derived(
-		[...(this.cs?.catalog ?? [])].sort((a, b) => a.row - b.row || a.col - b.col)
-	);
+	catalog = $derived([...this.products].sort((a, b) => a.row - b.row || a.col - b.col));
 	online = $derived(this.streamUp && this.daemonConnected && this.cs?.connected === true);
 	/** True until the first time we are online, or the grace period ends. */
 	connecting = $state(true);
 	view = $derived<View>(this.online ? this.mode : this.connecting ? 'connecting' : 'offline');
 	selected = $derived(this.findItem(this.selectedSlot));
 	vendItem = $derived(this.findItem(this.vendSlot));
-	/** Door switch from the controller (only the simulator sends `door` events today). Door open: one logo tap opens the PIN pad. */
-	doorOpen = $derived(this.online && this.cs?.door?.open === true);
-	/** Staff mode may only be entered with no credit, no vend running, on the shop screen. */
+	/** Door switch from the controller status. Door open: one logo tap opens the PIN pad. */
+	doorOpen = $derived(this.online && this.cs?.status?.door_open === true);
+	/**
+	 * Staff mode may only be entered on the shop screen with no vend running, and with no credit
+	 * unless the door is open (staff at the machine, e.g. to clear a stuck credit).
+	 */
 	canEnterStaff = $derived(
 		this.online &&
 			this.mode === 'shop' &&
-			this.credit === 0 &&
+			(this.credit === 0 || this.doorOpen) &&
 			!this.vendPending &&
 			(this.cs?.status?.state ?? 'idle') === 'idle'
 	);
@@ -61,7 +70,7 @@ class Kiosk {
 
 	findItem(slot: number | null): Item | null {
 		if (slot == null) return null;
-		return this.cs?.catalog.find((i) => i.slot === slot) ?? null;
+		return this.products.find((i) => i.slot === slot) ?? null;
 	}
 
 	/** Start the stream and the idle timer. Returns a stop function. */
@@ -95,6 +104,12 @@ class Kiosk {
 		es.addEventListener('state', (e) => this.onState(parse<Partial<ControllerState>>(e)));
 		es.addEventListener('event', (e) => this.onEvent(parse<ControllerEvent>(e)));
 		es.addEventListener('settings', (e) => setLiveSettings(parse<KioskSettings>(e)));
+		es.addEventListener('products', (e) => {
+			const p = parse<Item[]>(e);
+			if (Array.isArray(p)) this.products = p;
+		});
+		es.addEventListener('sim', (e) => this.onSim(parse<SimState>(e)));
+		es.addEventListener('vend_recovered', (e) => this.onRecovered(parse<VendRecovered>(e)));
 	}
 
 	private onSnapshot(s: Snapshot | null): void {
@@ -103,6 +118,8 @@ class Kiosk {
 		this.daemonConnected = s.daemonConnected;
 		this.simulator = s.simulator;
 		if (s.state) this.cs = s.state;
+		if (Array.isArray(s.products)) this.products = s.products;
+		this.onSim(s.sim ?? null);
 		setLiveSettings(s.settings);
 		if (this.online) this.connecting = false;
 		// We may have missed the end of a vend while disconnected.
@@ -149,6 +166,18 @@ class Kiosk {
 				}
 				break;
 		}
+	}
+
+	private onSim(sim: SimState | null): void {
+		this.sim = sim;
+		if (sim?.buzz) this.simLastBuzz = { pattern: sim.buzz.pattern ?? 'tones', at: Date.now() };
+	}
+
+	/** A vend result the daemon learned after a detach: finish the vending screen with it. */
+	private onRecovered(o: VendRecovered | null): void {
+		if (!o || this.mode !== 'vending' || (this.vendSlot !== null && this.vendSlot !== o.slot)) return;
+		if (o.result === 'ok') this.showOutcome({ kind: 'ok', slot: o.slot, credit: o.credit ?? this.credit }, resultMs());
+		else this.showOutcome({ kind: 'failed', slot: o.slot, credit: o.credit ?? this.credit, reason: o.reason ?? 'failed' }, resultMs() * 2);
 	}
 
 	private showOutcome(o: Outcome, ms: number): void {
@@ -235,6 +264,11 @@ class Kiosk {
 	/** Simulator only: open/close the simulated door switch. */
 	async simDoor(open: boolean): Promise<{ ok: boolean; err?: string }> {
 		return postJson<{ ok: boolean; err?: string }>('/api/sim/door', { open });
+	}
+
+	/** Simulator only: reset the simulated controller. */
+	async simReboot(): Promise<{ ok: boolean; err?: string }> {
+		return postJson<{ ok: boolean; err?: string }>('/api/sim/reboot', {});
 	}
 
 	private armWatchdog(): void {

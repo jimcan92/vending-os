@@ -3,7 +3,7 @@
 //  1. PIN: hold the header logo steadily for 3 s, release, then tap the clock within 3 s → PIN pad.
 //  2. Door open (controller `door` event; only the simulator sends it today): one short tap on
 //     the logo → the same PIN pad. The door only shortens the gesture; the PIN is always needed.
-// Both only when no credit is in the machine and no vend is running (kiosk.canEnterStaff).
+// Both only when no vend is running and no credit is in the machine, unless the door is open (kiosk.canEnterStaff).
 // The one exception to "no feedback": a correctly completed gesture while a sale is in progress
 // shows a short neutral hint, so staff know why nothing opened.
 import { goto } from '$app/navigation';

@@ -2,12 +2,14 @@
 // The browser never talks to the daemon directly; /api/stream and the POST
 // endpoints go through this bridge.
 import { VEND_WS_PORT } from '$app/env/private';
-import type { ControllerEvent, ControllerState, Snapshot } from '#lib/types.ts';
+import type { ControllerEvent, ControllerState, SimState, Snapshot, VendRecovered } from '#lib/types.ts';
 
 export type BridgeMessage =
 	| { type: 'snapshot'; data: Snapshot }
 	| { type: 'state'; data: Partial<ControllerState> }
-	| { type: 'event'; data: ControllerEvent };
+	| { type: 'event'; data: ControllerEvent }
+	| { type: 'vend_recovered'; data: VendRecovered }
+	| { type: 'sim'; data: SimState | null };
 
 type Listener = (msg: BridgeMessage) => void;
 type Reply = Record<string, unknown> & { t: string };
@@ -22,16 +24,37 @@ class DaemonClient {
 	private connected = false;
 	private simulator = false;
 	private state: ControllerState | null = null;
+	private sim: SimState | null = null;
 	private listeners = new Set<Listener>();
 	private pending = new Map<string, Pending>();
 	private nextId = 1;
 	private backoff = MIN_BACKOFF;
 	private started = false;
+	private stopped = false;
 
 	start(): void {
 		if (this.started) return;
 		this.started = true;
 		this.connect();
+	}
+
+	/** Server shutting down: close the link and do not reconnect (an open socket keeps Node alive). */
+	stop(): void {
+		if (this.stopped) return;
+		this.stopped = true;
+		const ws = this.ws;
+		this.ws = null;
+		this.connected = false;
+		for (const [id, p] of this.pending) {
+			clearTimeout(p.timer);
+			p.resolve(null);
+			this.pending.delete(id);
+		}
+		try {
+			ws?.close();
+		} catch {
+			/* already closed */
+		}
 	}
 
 	get isConnected(): boolean {
@@ -42,19 +65,42 @@ class DaemonClient {
 		return this.connected && this.simulator;
 	}
 
-	/** Door switch as reported by the controller (only the simulator sends `door` events today). Labels PIN sign-ins in the audit log. */
-	get doorOpen(): boolean {
-		return this.connected && this.state?.door?.open === true;
+	/** Controller attached (hello acked) behind a connected daemon. */
+	get attached(): boolean {
+		return this.connected && this.state?.connected === true;
 	}
 
-	/** Credit > 0 or a vend running: staff mode must not be entered now. */
+	/** Door switch from the controller status. Labels PIN sign-ins in the audit log. */
+	get doorOpen(): boolean {
+		return this.connected && this.state?.status?.door_open === true;
+	}
+
+	get controllerState(): ControllerState | null {
+		return this.connected ? this.state : null;
+	}
+
+	/** Simulator outputs (LEDs, buzzer), or null on real hardware. */
+	get simState(): SimState | null {
+		return this.connected ? this.sim : null;
+	}
+
+	/**
+	 * A motor running, or credit in the machine with the door closed: staff mode must not be
+	 * entered now. With the door open (someone with the key is at the machine) credit does not
+	 * block, so an owner can sign in and clear a stuck credit.
+	 */
 	get busy(): boolean {
 		const st = this.state?.status;
-		return !!st && (st.credit > 0 || st.state !== 'idle');
+		return !!st && (st.state !== 'idle' || (st.credit > 0 && !st.door_open));
 	}
 
 	snapshot(): Snapshot {
-		return { daemonConnected: this.connected, simulator: this.simulator, state: this.state };
+		return {
+			daemonConnected: this.connected,
+			simulator: this.simulator,
+			state: this.state,
+			sim: this.connected ? this.sim : null
+		};
 	}
 
 	subscribe(fn: Listener): () => void {
@@ -82,6 +128,7 @@ class DaemonClient {
 	}
 
 	private connect(): void {
+		if (this.stopped) return;
 		let ws: WebSocket;
 		try {
 			ws = new WebSocket(this.url());
@@ -98,6 +145,7 @@ class DaemonClient {
 	}
 
 	private scheduleReconnect(): void {
+		if (this.stopped) return;
 		const delay = this.backoff;
 		this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF);
 		setTimeout(() => this.connect(), delay);
@@ -135,6 +183,7 @@ class DaemonClient {
 				this.backoff = MIN_BACKOFF;
 				this.simulator = msg.simulator === true;
 				this.state = (msg.state as ControllerState) ?? null;
+				this.sim = (msg.sim as SimState | null) ?? null;
 				console.log(`[daemon] connected${this.simulator ? ' (simulator)' : ''}`);
 				this.emit({ type: 'snapshot', data: this.snapshot() });
 				return;
@@ -146,6 +195,13 @@ class DaemonClient {
 			}
 			case 'event':
 				this.emit({ type: 'event', data: msg.event as ControllerEvent });
+				return;
+			case 'vend_recovered':
+				this.emit({ type: 'vend_recovered', data: msg.outcome as VendRecovered });
+				return;
+			case 'sim':
+				this.sim = (msg.sim as SimState | null) ?? null;
+				this.emit({ type: 'sim', data: this.sim });
 				return;
 			default: {
 				const id = typeof msg.id === 'string' ? msg.id : null;

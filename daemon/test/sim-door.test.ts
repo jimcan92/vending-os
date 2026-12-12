@@ -1,76 +1,58 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { WebSocket } from 'ws';
-import { setup, waitFor } from './helpers.js';
+import { connect, setup, waitFor } from './helpers.js';
 import { UiServer } from '../src/server.js';
 
-type Msg = Record<string, any>;
-
-async function connect(server: UiServer) {
-	const port = await server.start();
-	const ws = new WebSocket(`ws://127.0.0.1:${port}`);
-	const msgs: Msg[] = [];
-	ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
-	await new Promise((r, j) => (ws.once('open', r), ws.once('error', j)));
-	const reply = (pred: (m: Msg) => boolean) => waitFor(() => msgs.some(pred), 1500).then(() => msgs.find(pred)!);
-	return { ws, msgs, reply };
-}
-
-test('sim_door flips the simulated door and the controller state follows', async () => {
+test('sim_door flips the simulated door: status.door_open, acceptor inhibited, vend refused, test allowed', async () => {
 	const ctx = await setup({ chatterMs: 0 });
 	const server = new UiServer({ port: 0, controller: ctx.ctl, simulator: ctx.sim });
-	const { ws, msgs, reply } = await connect(server);
+	const { msgs, reply, req } = await connect(server);
 	try {
 		await waitFor(() => msgs.length > 0);
-		assert.equal(msgs[0]!.state.door, null);
+		assert.equal(msgs[0]!.state.status.door_open, false);
+		assert.equal(msgs[0]!.sim.door_open, false);
 
-		ws.send(JSON.stringify({ t: 'sim_door', open: 'yes', id: 'x' }));
-		await reply((m) => m.t === 'error' && m.id === 'x' && m.err === 'bad_message');
+		assert.equal((await req({ t: 'sim_door', open: 'yes' })).err, 'bad_message');
+		await req({ t: 'accept', on: true });
+		await req({ t: 'sim_bill', amount: 100 });
+		await waitFor(() => ctx.ctl.state.status?.credit === 100);
 
-		ws.send(JSON.stringify({ t: 'sim_door', open: true, id: 1 }));
-		assert.deepEqual(await reply((m) => m.t === 'sim_door_result' && m.id === 1), {
-			t: 'sim_door_result', id: 1, ok: true, open: true
-		});
+		const r = await req({ t: 'sim_door', open: true });
+		assert.deepEqual([r.t, r.ok, r.open], ['sim_door_result', true, true]);
 		await reply((m) => m.t === 'event' && m.event.t === 'door' && m.event.open === true);
-		await reply((m) => m.t === 'state' && m.patch.door?.open === true);
-		assert.deepEqual(ctx.ctl.state.door, { open: true });
+		await reply((m) => m.t === 'sim' && m.sim.door_open === true);
+		await waitFor(() => ctx.ctl.state.status?.door_open === true && ctx.ctl.state.status.accepting === false);
+		assert.deepEqual([(await req({ t: 'sim_bill', amount: 20 })).ok], [false]);
 
-		ws.send(JSON.stringify({ t: 'sim_door', open: false, id: 2 }));
-		await reply((m) => m.t === 'sim_door_result' && m.id === 2);
-		await waitFor(() => ctx.ctl.state.door?.open === false);
+		const v = await req({ t: 'vend', slot: 3, price: 50 });
+		assert.deepEqual([v.ok, v.err], [false, 'door_open']);
+		const tm = await req({ t: 'test_motor', slot: 3 });
+		assert.equal(tm.ok, true, 'test_motor is allowed with the door open');
+		await reply((m) => m.t === 'event' && m.event.t === 'test_done' && m.event.ok === true);
+		await waitFor(() => ctx.sim.state === 'idle');
+		assert.equal(ctx.sim.credit, 100, 'test runs take no credit');
+
+		await req({ t: 'sim_door', open: false });
+		await waitFor(() => ctx.ctl.state.status?.door_open === false && ctx.ctl.state.status.accepting === true, 1000);
 	} finally {
-		ws.close();
 		await server.stop();
 		await ctx.stop();
 	}
 });
 
-test('an open door is reported again after the controller reboots', async () => {
+test('door state is re-read after the controller reboots', async () => {
 	const ctx = await setup({ chatterMs: 0 });
 	try {
-		await waitFor(() => ctx.ctl.state.connected);
 		ctx.sim.setDoor(true);
-		await waitFor(() => ctx.ctl.state.door?.open === true);
-		const seen: unknown[] = [];
-		ctx.ctl.on('change', (st, keys) => keys.includes('door') && seen.push(st.door));
+		await waitFor(() => ctx.ctl.state.status?.door_open === true);
+		let detached = false;
+		ctx.ctl.on('change', (st, keys) => keys.includes('connected') && !st.connected && (detached = true));
 		ctx.sim.reboot();
-		await waitFor(() => seen.includes(null));
-		await waitFor(() => ctx.ctl.state.connected && ctx.ctl.state.door?.open === true, 3000);
+		await waitFor(() => detached, 1000, 'detached on reboot');
+		await waitFor(() => ctx.ctl.state.connected && ctx.ctl.state.status?.door_open === true, 3000);
+		ctx.sim.setDoor(false);
+		await waitFor(() => ctx.ctl.state.status?.door_open === false);
 	} finally {
-		await ctx.stop();
-	}
-});
-
-test('sim_door is refused when not running against the simulator', async () => {
-	const ctx = await setup();
-	const server = new UiServer({ port: 0, controller: ctx.ctl, simulator: null });
-	const { ws, reply } = await connect(server);
-	try {
-		ws.send(JSON.stringify({ t: 'sim_door', open: true }));
-		await reply((m) => m.t === 'error' && m.err === 'not_simulator');
-	} finally {
-		ws.close();
-		await server.stop();
 		await ctx.stop();
 	}
 });

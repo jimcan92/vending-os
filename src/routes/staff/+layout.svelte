@@ -28,6 +28,7 @@
 	const tabs = $derived(
 		[
 			{ href: '/staff', label: 'Sales' },
+			{ href: '/staff/products', label: 'Products' },
 			{ href: '/staff/stock', label: 'Stock' },
 			{ href: '/staff/machine', label: 'Machine' },
 			{ href: '/staff/settings', label: 'Settings' },

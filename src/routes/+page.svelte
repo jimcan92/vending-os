@@ -8,6 +8,7 @@
 	import OutOfService from '#lib/components/OutOfService.svelte';
 	import BrandBadge from '#lib/components/BrandBadge.svelte';
 	import PinPad from '#lib/components/PinPad.svelte';
+	import SimPanel from '#lib/components/SimPanel.svelte';
 	import { staffEntry } from '#lib/staff-entry.svelte.ts';
 
 	let mounted = $state(false);
@@ -45,6 +46,10 @@
 		{#if kiosk.view === 'sheet' && kiosk.selected}
 			<ProductSheet item={kiosk.selected} />
 		{/if}
+	{/if}
+
+	{#if kiosk.simulator && kiosk.daemonConnected}
+		<SimPanel />
 	{/if}
 
 	{#if staffEntry.pad === 'pin'}

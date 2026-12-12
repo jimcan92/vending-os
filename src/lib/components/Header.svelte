@@ -3,7 +3,7 @@
 	import { live } from '#lib/live.svelte.ts';
 	import { staffEntry } from '#lib/staff-entry.svelte.ts';
 	import BrandBadge from './BrandBadge.svelte';
-	import SimPanel from './SimPanel.svelte';
+	import SimToggle from './SimToggle.svelte';
 	import { kiosk } from '#lib/kiosk.svelte.ts';
 
 	let now = $state(new Date());
@@ -37,7 +37,7 @@
 		<div class="truncate text-lg font-semibold text-aqua-light">{biz.location}</div>
 	</div>
 	{#if kiosk.simulator && kiosk.daemonConnected}
-		<SimPanel />
+		<SimToggle />
 	{/if}
 	<button
 		type="button"

@@ -1,30 +1,39 @@
-// A fake vmcu controller that speaks HOST_PROTOCOL v1 for dev and tests.
+// A fake vmcu controller that speaks HOST_PROTOCOL v2 for dev and tests.
+// It is an I/O controller only: credit (kept in a simulated NVS), bill acceptor, motors,
+// LEDs, buzzer and the door switch. No products: the host sends the price with each vend.
+import { EventEmitter } from 'node:events';
 import {
 	PROTO_VERSION,
+	MAX_PRICE,
 	encodeFrame,
 	parseLine,
 	validateHostCommand,
 	MAX_RX_JSON_BYTES,
+	type BuzzSpec,
 	type HostCommand,
-	type Item,
+	type LastVend,
+	type LastVendResult,
+	type LedMode,
+	type LedSpec,
 	type Machine,
+	type MotorState,
 	type Status,
-	type VendRefusal,
-	type VendState
+	type Tone
 } from './protocol.js';
 
 export interface SimulatorOptions {
-	/** Motor run time of a vend. Default 1500 ms. */
+	/** Motor run time of a vend or test. Default 1500 ms. */
 	vendMs?: number;
-	/** Fault hold after a failed vend before `idle`. Default 800 ms. */
+	/** Fault hold after a failed run before `idle`. Default 800 ms. */
 	faultHoldMs?: number;
-	/** Slot whose vend ends in a motor fault (credit kept). Default 23; 0 = none. */
+	/** Slot whose motor faults (`vend_failed` / `test_done ok:false`). Default 23; 0 = none. */
 	failSlot?: number;
-	/** Slot whose motor start is refused (`start_failed`). Default 0 = none. */
+	/** Slot the motor supervisor refuses up front: ack `start_failed`. Default 0 = none. */
 	startFailSlot?: number;
+	/** Slot whose vend is acked, then refused by the supervisor: `vend_start_failed`. Default 0 = none. */
+	lateStartFailSlot?: number;
 	/** Host liveness timeout. Default 5000 ms (spec). */
 	livenessMs?: number;
-	hostRequired?: boolean;
 	/** Interval of chatter log lines (WiFi etc.). 0 = off. Default 0. */
 	chatterMs?: number;
 	fw?: string;
@@ -32,89 +41,100 @@ export interface SimulatorOptions {
 
 const ROWS = 6;
 const COLS = 10;
-const MAX_STOCK = 5;
+const SLOTS = ROWS * COLS;
 
-// [name, size, price]
-const PRODUCTS: [string, string, number][] = [
-	['Coke', '500mL', 50],
-	['Sprite', '500mL', 50],
-	['Royal', '500mL', 50],
-	['C2 Apple', '500mL', 50],
-	['Nature Spring', '500mL', 50],
-	['Gatorade', '500mL', 100],
-	['Kopiko 78', '240mL', 50],
-	['Zesto', '200mL', 50],
-	['Piattos', '85g', 100],
-	['Nova', '78g', 50],
-	['Chippy', '110g', 50],
-	['Oishi Prawn', '90g', 50],
-	['Cream-O', '10s', 50],
-	['SkyFlakes', '250g', 100],
-	['Rebisco', '10s', 50],
-	['Hansel', '10s', 50],
-	['Boy Bawang', '100g', 50],
-	['Clover Chips', '85g', 50],
-	['Nissin Cup', '60g', 100],
-	['Lucky Me Cup', '70g', 100]
-];
+export const BUZZ_PATTERN_TONES: Record<string, Tone[]> = {
+	ok: [[2000, 80]],
+	bill: [[2000, 80], [0, 60], [2600, 120]],
+	vend: [[1500, 100], [0, 50], [2000, 100], [0, 50], [2500, 150]],
+	error: [[400, 300], [0, 100], [400, 300]],
+	attention: [[3000, 100], [0, 100], [3000, 100], [0, 100], [3000, 100]]
+};
 
-/** Deterministic sample catalog: slots 5, 18, 31, 44, 57 sold out; slot 37 unavailable. */
-export function sampleCatalog(): Item[] {
-	const items: Item[] = [];
-	for (let row = 1; row <= ROWS; row++) {
-		for (let col = 1; col <= COLS; col++) {
-			const slot = (row - 1) * COLS + col;
-			const [name, size, price] = PRODUCTS[(slot - 1) % PRODUCTS.length]!;
-			const stock = slot % 13 === 5 ? 0 : 1 + ((slot * 7) % MAX_STOCK);
-			items.push({ slot, row, col, name, size, price, stock, available: slot !== 37 });
-		}
-	}
-	return items;
+/** The offline light: slow red pulse on the RGB LED, status LED off. */
+export const OFFLINE_RGB = { mode: 'pulse' as LedMode, color: '#FF0000', period_ms: 3000 };
+
+export interface LedState {
+	mode: LedMode;
+	color: string;
+	period_ms: number;
 }
+
+/** What the SIM panel shows: the controller's outputs and a few internals. */
+export interface SimState {
+	powered: boolean;
+	attached: boolean;
+	credit: number;
+	/** Credit as saved in the simulated NVS (survives `reboot`). */
+	nvs_credit: number;
+	accepting: boolean;
+	/** The host asked for acceptance (`accept {on:true}`) since it attached. */
+	accept_wish: boolean;
+	door_open: boolean;
+	state: MotorState;
+	slot: number;
+	/** The offline light is showing (no host, or no `led` command since attach). */
+	offline: boolean;
+	leds: { status: LedState; rgb: LedState };
+	/** Buzzer: the sound playing now, or null. `until` is epoch ms. */
+	buzz: { pattern: string | null; tones: Tone[]; until: number } | null;
+}
+
+export type SimulatorEvents = { change: [state: SimState] };
 
 const BOOT_LOG = [
 	'ESP-ROM:esp32s3-20210327',
 	'rst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)',
-	'[BOOT] vmcu v5.1 starting',
-	'[NVS] 60 slots loaded',
+	'[BOOT] vmcu v5.1 starting (host protocol v2)',
 	'[PULSE] acceptor ready ~ mode jumper=pulse' // contains '~' but not at start: still a log line
 ];
 
-export class Simulator {
+export class Simulator extends EventEmitter<SimulatorEvents> {
 	readonly opts: Required<SimulatorOptions>;
-	catalog: Item[] = sampleCatalog();
 	credit = 0;
-	state: VendState = 'idle';
+	/** Simulated NVS: survives `reboot()` and power cycles of this instance. */
+	readonly nvs = { credit: 0 };
+	state: MotorState = 'idle';
 	vendSlot = 0;
 	attached = false;
-	hostRequired: boolean;
 	powered = false;
 	/** Door switch (dev hook `setDoor`). */
 	doorOpen = false;
+	/** Host's `accept` wish since the last hello; cleared on hello and on detach. */
+	acceptWish = false;
+	lastVend: LastVend | null = null;
+	ledStatus: LedState = { mode: 'off', color: '#FFFFFF', period_ms: 1000 };
+	ledRgb: LedState = { ...OFFLINE_RGB };
+	offline = true;
+	buzz: SimState['buzz'] = null;
 	/** Frames the simulator could not decode (it logs `[HOST] bad frame`). */
 	badFrames = 0;
 
+	private accepting_ = false;
+	private drop = 0;
+	private dropTypes: string[] = [];
 	private seq = 0;
 	private bootAt = Date.now();
 	private lastCmdAt = 0;
 	private out: (text: string) => void = () => {};
 	private timers = new Set<NodeJS.Timeout>();
+	private buzzTimer: NodeJS.Timeout | null = null;
 	private liveness: NodeJS.Timeout | null = null;
 	private chatter: NodeJS.Timeout | null = null;
 
 	constructor(opts: SimulatorOptions = {}) {
+		super();
 		this.opts = {
 			vendMs: 1500,
 			faultHoldMs: 800,
 			failSlot: 23,
 			startFailSlot: 0,
+			lateStartFailSlot: 0,
 			livenessMs: 5000,
-			hostRequired: false,
 			chatterMs: 0,
-			fw: 'sim-1.0.0',
+			fw: 'sim-2.0.0',
 			...opts
 		};
-		this.hostRequired = this.opts.hostRequired;
 	}
 
 	get machine(): Machine {
@@ -125,18 +145,15 @@ export class Simulator {
 			name: 'vmcu-sim',
 			rows: ROWS,
 			cols: COLS,
-			slots: ROWS * COLS,
-			max_stock: MAX_STOCK,
-			acceptor: 'pulse'
+			slots: SLOTS,
+			acceptor: 'pulse',
+			door_sensor: true
 		};
 	}
 
-	/** Whether the bill acceptor takes cash right now. */
+	/** Whether the bill acceptor takes cash right now (spec: all rules must hold). */
 	get accepting(): boolean {
-		if (!this.powered) return false;
-		if (this.state !== 'idle') return false; // motor running or fault hold
-		if (this.hostRequired && !this.attached) return false;
-		return true;
+		return this.accepting_;
 	}
 
 	get status(): Status {
@@ -144,10 +161,28 @@ export class Simulator {
 			credit: this.credit,
 			state: this.state,
 			slot: this.vendSlot,
-			accepting: this.accepting,
-			host_required: this.hostRequired,
-			test_mode: false,
-			uptime: Math.floor((Date.now() - this.bootAt) / 1000)
+			accepting: this.accepting_,
+			door_open: this.doorOpen,
+			uptime: Math.floor((Date.now() - this.bootAt) / 1000),
+			wifi: { connected: true, ip: '192.168.1.40' },
+			last_vend: this.lastVend ? { ...this.lastVend } : null
+		};
+	}
+
+	get simState(): SimState {
+		return {
+			powered: this.powered,
+			attached: this.attached,
+			credit: this.credit,
+			nvs_credit: this.nvs.credit,
+			accepting: this.accepting_,
+			accept_wish: this.acceptWish,
+			door_open: this.doorOpen,
+			state: this.state,
+			slot: this.vendSlot,
+			offline: this.offline,
+			leds: { status: { ...this.ledStatus }, rgb: { ...this.ledRgb } },
+			buzz: this.buzz ? { ...this.buzz, tones: this.buzz.tones.map((t) => [...t] as Tone) } : null
 		};
 	}
 
@@ -157,35 +192,43 @@ export class Simulator {
 
 	// ---------------------------------------------------------------- power
 
-	powerOn(reason = 'POWERON'): void {
+	powerOn(reason = 'poweron'): void {
 		this.powerOff();
 		this.powered = true;
 		this.seq = 0;
-		this.credit = 0;
+		this.credit = this.nvs.credit; // restored from flash
 		this.state = 'idle';
 		this.vendSlot = 0;
 		this.attached = false;
+		this.acceptWish = false;
+		this.accepting_ = false;
+		this.lastVend = null;
 		this.bootAt = Date.now();
+		this.showOffline();
 		for (const l of BOOT_LOG) this.log(l);
-		this.send({ t: 'boot', fw: this.opts.fw, reason }, true);
+		this.log(`[NVS] credit P${this.credit} restored`);
+		this.send({ t: 'boot', fw: this.opts.fw, reason, credit: this.credit }, true);
 		if (this.opts.chatterMs > 0) {
 			let n = 0;
 			this.chatter = setInterval(() => this.log(`[WIFI] rssi -${60 + (n++ % 7)} dBm`), this.opts.chatterMs);
 		}
+		this.changed();
 	}
 
 	powerOff(): void {
 		this.powered = false;
 		this.attached = false;
+		this.accepting_ = false;
 		for (const t of this.timers) clearTimeout(t);
 		this.timers.clear();
+		this.stopBuzz();
 		if (this.liveness) clearInterval(this.liveness);
 		if (this.chatter) clearInterval(this.chatter);
 		this.liveness = this.chatter = null;
 	}
 
-	/** Simulate a controller reset (seq restarts at 1, credit lost, host detached). */
-	reboot(reason = 'SW_RESET'): void {
+	/** Simulate a controller reset: seq restarts at 1, host detached, credit restored from NVS. */
+	reboot(reason = 'software'): void {
 		this.powerOn(reason);
 	}
 
@@ -193,37 +236,42 @@ export class Simulator {
 
 	/** Feed a bill. Returns false if the acceptor is inhibited. */
 	insertBill(amount: number): boolean {
-		if (!Number.isInteger(amount) || amount <= 0) return false;
-		if (!this.accepting) {
+		if (!this.powered || !Number.isInteger(amount) || amount <= 0) return false;
+		if (!this.accepting_) {
 			this.log(`[PULSE] inhibited, bill P${amount} rejected`);
 			return false;
 		}
 		this.log(`[PULSE] bill P${amount}`);
-		this.credit += amount;
-		this.send({ t: 'credit', credit: this.credit });
+		this.setCredit(this.credit + amount);
+		this.send({ t: 'bill', amount });
+		this.send({ t: 'credit', credit: this.credit, source: 'bill' });
+		this.changed();
 		return true;
 	}
 
-	/** Open or close the door switch → `door` event (proposed v1.1). */
+	/** Open or close the door switch → `door` event; an open door inhibits the acceptor. */
 	setDoor(open: boolean): void {
 		if (this.doorOpen === open) return;
 		this.doorOpen = open;
+		if (!this.powered) return;
 		this.log(`[DOOR] ${open ? 'open' : 'closed'}`);
 		this.send({ t: 'door', open });
-	}
-
-	/** Change a slot outside a vend (web panel / refill) → `catalog_changed`. */
-	editSlot(slot: number, patch: Partial<Omit<Item, 'slot' | 'row' | 'col'>>): void {
-		const item = this.catalog[slot - 1];
-		if (!item) throw new Error(`no slot ${slot}`);
-		Object.assign(item, patch);
-		this.log(`[WEB] slot ${slot} updated`);
-		this.send({ t: 'catalog_changed', slot });
+		this.updateAccepting();
+		this.changed();
 	}
 
 	/** Pretend `n` frames were lost on the wire (the host should see a seq gap). */
 	loseFrames(n: number): void {
 		this.seq += n;
+	}
+
+	/**
+	 * Lose frames on the wire (seq still advances, so the host sees a gap): the next `n`
+	 * frames, or the next frame of each listed type.
+	 */
+	dropFrames(what: number | string[]): void {
+		if (typeof what === 'number') this.drop = what;
+		else for (const t of what) this.dropTypes.push(t);
 	}
 
 	// ---------------------------------------------------------------- input
@@ -235,7 +283,7 @@ export class Simulator {
 		if (p.kind === 'bad') return this.badFrame();
 		const v = validateHostCommand(p.msg);
 		if (!v.ok) {
-			if (v.id === null) return this.badFrame(); // nothing to ack against
+			if (v.id === null) return this.ackErr(0, 'bad_command'); // spec: id 0 when the id itself is bad
 			this.touch();
 			return this.ackErr(v.id, 'bad_command');
 		}
@@ -255,15 +303,16 @@ export class Simulator {
 	private handle(cmd: HostCommand): void {
 		if (cmd.t === 'hello') {
 			if (cmd.proto !== PROTO_VERSION) return this.ackErr(cmd.id, 'proto');
-			const fresh = !this.attached;
-			if (fresh) {
+			if (!this.attached) {
 				this.attached = true;
 				this.log('[HOST] attached');
-				this.startLiveness();
 			}
+			this.startLiveness();
 			this.ackOk(cmd.id, { machine: this.machine });
-			// Proposed v1.1: report an open door right after attach.
-			if (fresh && this.doorOpen) this.send({ t: 'door', open: true });
+			// Acceptance starts off after every hello.
+			this.acceptWish = false;
+			this.updateAccepting();
+			this.changed();
 			return;
 		}
 		if (!this.attached) return this.ackErr(cmd.id, 'not_attached');
@@ -272,60 +321,125 @@ export class Simulator {
 				return this.ackOk(cmd.id, {});
 			case 'get_status':
 				return this.ackOk(cmd.id, { status: this.status });
-			case 'get_catalog':
-				return this.ackOk(cmd.id, { items: this.catalog.map((i) => ({ ...i })) });
 			case 'vend':
-				return this.vend(cmd.id, cmd.slot);
+				return this.vend(cmd.id, cmd.slot, cmd.price);
+			case 'test_motor':
+				return this.testMotor(cmd.id, cmd.slot);
+			case 'accept':
+				this.acceptWish = cmd.on;
+				this.log(`[HOST] accept ${cmd.on ? 'on' : 'off'}`);
+				this.ackOk(cmd.id, { accepting: this.computeAccepting() });
+				this.updateAccepting();
+				this.changed();
+				return;
+			case 'led':
+				this.setLed(cmd);
+				this.ackOk(cmd.id, {});
+				this.changed();
+				return;
+			case 'buzz':
+				this.ackOk(cmd.id, {});
+				this.playBuzz(cmd);
+				return;
+			case 'clear_credit':
+				return this.clearCredit(cmd.id, cmd.reason);
 		}
 	}
 
-	private vendCheck(slot: number): VendRefusal | null {
-		const item = this.catalog[slot - 1];
-		if (!item || slot < 1) return 'invalid_slot';
-		if (item.price <= 0) return 'invalid_price';
-		if (this.credit < item.price) return 'no_credit';
-		if (this.state !== 'idle') return 'busy';
-		if (!item.available) return 'unavailable';
-		if (item.stock <= 0) return 'sold_out';
-		return null;
-	}
+	// ---------------------------------------------------------------- motors
 
-	private vend(id: number, slot: number): void {
-		const refusal = this.vendCheck(slot);
+	private vend(id: number, slot: number, price: number): void {
+		const refusal =
+			slot < 1 || slot > SLOTS
+				? 'invalid_slot'
+				: price <= 0 || price > MAX_PRICE
+					? 'invalid_price'
+					: this.state !== 'idle'
+						? 'busy'
+						: this.doorOpen
+							? 'door_open'
+							: this.credit < price
+								? 'no_credit'
+								: slot === this.opts.startFailSlot
+									? 'start_failed'
+									: null;
 		if (refusal) {
-			this.log(`[VEND] slot ${slot} refused: ${refusal}`);
+			this.log(`[VEND] slot ${slot} P${price} refused: ${refusal}`);
+			if (refusal === 'start_failed') this.recordLast(slot, price, 'start_failed');
 			return this.ackErr(id, refusal);
-		}
-		const item = this.catalog[slot - 1]!;
-		if (slot === this.opts.startFailSlot) {
-			this.log(`[MOTOR] r${item.row}c${item.col} start refused (driver)`);
-			// Firmware order: the ack goes out first, then the event.
-			this.ackErr(id, 'start_failed');
-			this.send({ t: 'vend_start_failed', slot });
-			return;
 		}
 		this.state = 'starting';
 		this.vendSlot = slot;
-		this.ackOk(id, { slot });
-		this.log(`[VEND] slot ${slot} start, price P${item.price}`);
+		this.ackOk(id, { slot, price });
+		this.updateAccepting();
+		this.changed();
+		this.log(`[VEND] slot ${slot} start, price P${price} (P${price} reserved)`);
+		if (slot === this.opts.lateStartFailSlot) {
+			this.later(Math.min(50, this.opts.vendMs), () => {
+				this.log(`[MOTOR] ${rc(slot)} start refused (driver)`);
+				this.send({ t: 'vend_start_failed', slot, reason: 'driver' });
+				this.recordLast(slot, price, 'start_failed');
+				this.toIdle(false);
+			});
+			return;
+		}
 		this.state = 'vending';
-		this.send({ t: 'vend_started', slot, price: item.price });
-		this.log(`[MOTOR] run r${item.row}c${item.col}`);
+		this.send({ t: 'vend_started', slot, price });
+		this.log(`[MOTOR] run ${rc(slot)}`);
+		this.changed();
 		this.later(this.opts.vendMs, () => {
 			if (slot === this.opts.failSlot) {
 				this.state = 'fault';
 				const reason = 'NO MOTOR FEEDBACK';
-				this.log(`[MOTOR] fault r${item.row}c${item.col}: ${reason}`);
+				this.log(`[MOTOR] fault ${rc(slot)}: ${reason}`);
 				this.send({ t: 'vend_failed', slot, reason, motor: 'no-feedback', credit: this.credit });
+				this.recordLast(slot, price, 'failed');
+				this.changed();
 				this.later(this.opts.faultHoldMs, () => this.toIdle(true));
 				return;
 			}
-			this.credit -= item.price;
-			item.stock -= 1;
+			this.setCredit(this.credit - price); // saved to NVS before vend_ok
 			this.log(`[VEND] slot ${slot} ok, credit P${this.credit}`);
-			// Firmware order: the deduction emits a credit event before vend_ok.
-			this.send({ t: 'credit', credit: this.credit });
-			this.send({ t: 'vend_ok', slot, price: item.price, credit: this.credit, stock: item.stock });
+			this.send({ t: 'credit', credit: this.credit, source: 'vend' });
+			this.send({ t: 'vend_ok', slot, price, credit: this.credit });
+			this.recordLast(slot, price, 'ok');
+			this.toIdle(false);
+		});
+	}
+
+	private testMotor(id: number, slot: number): void {
+		const refusal =
+			slot < 1 || slot > SLOTS
+				? 'invalid_slot'
+				: this.state !== 'idle'
+					? 'busy'
+					: slot === this.opts.startFailSlot
+						? 'start_failed'
+						: null;
+		if (refusal) {
+			this.log(`[TEST] slot ${slot} refused: ${refusal}`);
+			return this.ackErr(id, refusal);
+		}
+		// Allowed with the door open (staff test with the door open). No credit involved.
+		this.state = 'testing';
+		this.vendSlot = slot;
+		this.ackOk(id, { slot });
+		this.updateAccepting();
+		this.log(`[TEST] slot ${slot}, run ${rc(slot)}`);
+		this.changed();
+		this.later(this.opts.vendMs, () => {
+			if (slot === this.opts.failSlot) {
+				this.state = 'fault';
+				this.log(`[MOTOR] fault ${rc(slot)}: NO MOTOR FEEDBACK`);
+				this.send({ t: 'test_done', slot, ok: false, motor: 'no-feedback' });
+				this.recordLast(slot, 0, 'test_failed');
+				this.changed();
+				this.later(this.opts.faultHoldMs, () => this.toIdle(true));
+				return;
+			}
+			this.log(`[TEST] slot ${slot} ok`);
+			this.send({ t: 'test_done', slot, ok: true, motor: 'ok' });
+			this.recordLast(slot, 0, 'test_ok');
 			this.toIdle(false);
 		});
 	}
@@ -334,16 +448,93 @@ export class Simulator {
 		this.state = 'idle';
 		this.vendSlot = 0;
 		this.send({ t: 'idle', after_fault: afterFault });
+		this.updateAccepting();
+		this.changed();
 	}
+
+	/** `seq` is the seq of the frame that reported the result (the last seq used if detached). */
+	private recordLast(slot: number, price: number, result: LastVendResult): void {
+		this.lastVend = { slot, price, result, seq: this.seq };
+	}
+
+	// ---------------------------------------------------------------- credit
+
+	private setCredit(v: number): void {
+		this.credit = Math.max(0, v);
+		this.nvs.credit = this.credit; // NVS write on every change
+	}
+
+	private clearCredit(id: number, reason: string): void {
+		if (this.state !== 'idle') return this.ackErr(id, 'busy');
+		const cleared = this.credit;
+		this.setCredit(0);
+		this.log(`[CREDIT] cleared P${cleared}: ${reason}`);
+		this.ackOk(id, { cleared });
+		if (cleared !== 0) this.send({ t: 'credit', credit: 0, source: 'clear' });
+		this.changed();
+	}
+
+	// ---------------------------------------------------------------- acceptor
+
+	private computeAccepting(): boolean {
+		return this.powered && this.attached && this.acceptWish && this.state === 'idle' && !this.doorOpen;
+	}
+
+	/** Recompute; on a change log it and send an `accepting` event (only while attached). */
+	private updateAccepting(): void {
+		const now = this.computeAccepting();
+		if (now === this.accepting_) return;
+		this.accepting_ = now;
+		this.log(`[PULSE] acceptor ${now ? 'enabled' : 'inhibited'}`);
+		this.send({ t: 'accepting', accepting: now });
+	}
+
+	// ---------------------------------------------------------------- LEDs / buzzer
+
+	private showOffline(): void {
+		this.offline = true;
+		this.ledStatus = { ...this.ledStatus, mode: 'off' };
+		this.ledRgb = { ...OFFLINE_RGB };
+	}
+
+	private setLed(spec: LedSpec): void {
+		const period_ms = spec.period_ms ?? 1000;
+		if (spec.target === 'status') {
+			const mode = spec.mode === 'pulse' ? 'blink' : spec.mode; // status LED cannot breathe
+			this.ledStatus = { mode, color: '#FFFFFF', period_ms };
+		} else {
+			this.ledRgb = { mode: spec.mode, color: (spec.color ?? '#FFFFFF').toUpperCase(), period_ms };
+		}
+		this.offline = false;
+		this.log(`[LED] ${spec.target} ${spec.mode}`);
+	}
+
+	private playBuzz(spec: BuzzSpec): void {
+		this.stopBuzz();
+		const pattern = 'pattern' in spec ? spec.pattern : null;
+		const tones = pattern ? BUZZ_PATTERN_TONES[pattern]! : (spec as { tones: Tone[] }).tones;
+		const ms = tones.reduce((a, [, d]) => a + d, 0);
+		this.buzz = { pattern, tones: tones.map((t) => [...t] as Tone), until: Date.now() + ms };
+		this.buzzTimer = setTimeout(() => {
+			this.buzzTimer = null;
+			this.buzz = null;
+			this.changed();
+		}, ms);
+		this.changed();
+	}
+
+	private stopBuzz(): void {
+		if (this.buzzTimer) clearTimeout(this.buzzTimer);
+		this.buzzTimer = null;
+		this.buzz = null;
+	}
+
+	// ---------------------------------------------------------------- console
 
 	private consoleCommand(cmd: string): void {
 		if (cmd === '') return;
-		const m = /^host require (on|off)$/.exec(cmd);
-		if (m) {
-			this.hostRequired = m[1] === 'on';
-			this.log(`[CONSOLE] host_required ${this.hostRequired ? 'on' : 'off'} (saved)`);
-			return;
-		}
+		if (/^wifi set \S+ \S+/.test(cmd)) return this.log('[CONSOLE] wifi credentials saved');
+		if (/^ota password \S+/.test(cmd)) return this.log('[CONSOLE] OTA password saved');
 		this.log(`[CONSOLE] unknown command: ${cmd}`);
 	}
 
@@ -353,17 +544,26 @@ export class Simulator {
 		if (this.liveness) clearInterval(this.liveness);
 		const tick = Math.max(10, Math.floor(this.opts.livenessMs / 10));
 		this.liveness = setInterval(() => {
-			if (this.attached && Date.now() - this.lastCmdAt > this.opts.livenessMs) {
-				this.attached = false;
-				this.log('[HOST] lost');
-				if (this.hostRequired) this.log('[PULSE] acceptor inhibited (host required)');
-				if (this.liveness) clearInterval(this.liveness);
-				this.liveness = null;
-			}
+			if (this.attached && Date.now() - this.lastCmdAt > this.opts.livenessMs) this.detach();
 		}, tick);
 	}
 
+	private detach(): void {
+		this.attached = false;
+		this.acceptWish = false;
+		this.log('[HOST] lost');
+		this.updateAccepting(); // no event: not attached any more
+		this.showOffline();
+		if (this.liveness) clearInterval(this.liveness);
+		this.liveness = null;
+		this.changed();
+	}
+
 	// ---------------------------------------------------------------- output
+
+	private changed(): void {
+		if (this.listenerCount('change') > 0) this.emit('change', this.simState);
+	}
 
 	private later(ms: number, fn: () => void): void {
 		const t = setTimeout(() => {
@@ -389,8 +589,21 @@ export class Simulator {
 	private send(frame: { t: string } & Record<string, unknown>, always = false): void {
 		if (!this.powered || (!always && !this.attached)) return;
 		this.seq += 1;
+		if (this.drop > 0) {
+			this.drop--;
+			return;
+		}
+		const di = this.dropTypes.indexOf(frame.t);
+		if (di >= 0) {
+			this.dropTypes.splice(di, 1);
+			return;
+		}
 		// t first, then seq, as in the spec examples.
 		const { t, ...rest } = frame;
-		this.out(encodeFrame({ t, seq: this.seq, ...rest }, MAX_RX_JSON_BYTES) + '\r\n');
+		this.out(encodeFrame({ t, seq: this.seq, ...rest }) + '\r\n');
 	}
+}
+
+function rc(slot: number): string {
+	return `r${Math.ceil(slot / COLS)}c${((slot - 1) % COLS) + 1}`;
 }

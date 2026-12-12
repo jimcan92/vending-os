@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
-import { setup, waitFor } from './helpers.js';
+import { connect, setup, waitFor } from './helpers.js';
 import { UiServer, parseTime } from '../src/server.js';
 import { Store, recordController } from '../src/store.js';
 
@@ -51,64 +51,61 @@ test('Store.sales sums cash in, ok vends and failed vends within the range', () 
 	}
 });
 
-test('sales and logs over the WebSocket, with cash in recorded from credit events', async () => {
-	const ctx = await setup({ chatterMs: 0 });
+test('sales and logs over the WebSocket, with cash in recorded from bill events', async () => {
+	const ctx = await setup({ chatterMs: 0, failSlot: 23 });
 	const store = new Store(':memory:');
 	recordController(store, ctx.ctl);
 	const server = new UiServer({ port: 0, controller: ctx.ctl, simulator: ctx.sim, store });
-	const port = await server.start();
-	const ws = new WebSocket(`ws://127.0.0.1:${port}`);
-	const msgs: Msg[] = [];
-	ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
-	const reply = (pred: (m: Msg) => boolean) => waitFor(() => msgs.some(pred), 1500).then(() => msgs.find(pred)!);
+	const { msgs, reply, req } = await connect(server);
 	try {
-		await new Promise((r, j) => (ws.once('open', r), ws.once('error', j)));
 		const t0 = Date.now() - 1;
-
-		ws.send(JSON.stringify({ t: 'sim_bill', amount: 50, id: 1 }));
+		await req({ t: 'accept', on: true });
+		await req({ t: 'sim_bill', amount: 50 });
 		await reply((m) => m.t === 'state' && m.patch.status?.credit === 50);
-		ws.send(JSON.stringify({ t: 'sim_bill', amount: 100, id: 2 }));
+		await req({ t: 'sim_bill', amount: 100 });
 		await reply((m) => m.t === 'state' && m.patch.status?.credit === 150);
-		ws.send(JSON.stringify({ t: 'vend', slot: 1, id: 3 }));
+		assert.equal((await req({ t: 'vend', slot: 1, price: 50 })).ok, true);
 		await reply((m) => m.t === 'event' && m.event.t === 'vend_ok');
-		await reply((m) => m.t === 'event' && m.event.t === 'idle');
+		await waitFor(() => ctx.sim.state === 'idle');
+		assert.equal((await req({ t: 'vend', slot: 23, price: 100 })).ok, true);
+		await reply((m) => m.t === 'event' && m.event.t === 'vend_failed');
+		await reply((m) => m.t === 'event' && m.event.t === 'idle' && m.event.after_fault === true);
 
 		// The deduction (150 → 100) must not count as cash in.
-		ws.send(JSON.stringify({ t: 'sales', from: t0, to: Date.now() + 1000, id: 's1' }));
-		const r = await reply((m) => m.t === 'sales_result' && m.id === 's1');
-		assert.deepEqual(r.totals, { cash_in: 150, sales: 50, vends: 1, failed: 0 });
-		assert.equal(r.items.length, 1);
-		assert.equal(r.items[0].slot, 1);
-		assert.equal(r.items[0].qty, 1);
-		assert.equal(typeof r.items[0].name, 'string');
-		assert.equal(r.recent.length, 3);
+		const r = await req({ t: 'sales', from: t0, to: Date.now() + 1000 });
+		assert.equal(r.t, 'sales_result');
+		assert.deepEqual(r.totals, { cash_in: 150, sales: 50, vends: 1, failed: 1 });
+		assert.deepEqual(r.items, [{ slot: 1, qty: 1, total: 50 }], 'slot + price only; the kiosk joins names');
+		assert.equal(r.recent.length, 4);
 		assert.equal(r.recent[0].kind, 'vend');
+		assert.equal(r.recent.find((x: Msg) => x.result === 'failed').amount, 100, 'failed vend keeps its price');
+		assert.ok(r.recent.every((x: Msg) => !('name' in x)));
+		const cash = r.recent.filter((x: Msg) => x.kind === 'cash').map((x: Msg) => [x.amount, x.credit_after]);
+		assert.deepEqual(cash.sort(), [[100, 150], [50, 50]]);
 
-		ws.send(JSON.stringify({ t: 'sales', from: new Date(t0).toISOString(), to: new Date(Date.now() + 1000).toISOString(), id: 's2' }));
-		assert.equal((await reply((m) => m.t === 'sales_result' && m.id === 's2')).totals.cash_in, 150);
+		const r2 = await req({ t: 'sales', from: new Date(t0).toISOString(), to: new Date(Date.now() + 1000).toISOString() });
+		assert.equal(r2.totals.cash_in, 150);
 
-		for (const [i, bad] of [
+		for (const bad of [
 			{ t: 'sales', from: 10, to: 5 },
 			{ t: 'sales', from: 'x', to: 5 },
 			{ t: 'sales', to: 5 },
 			{ t: 'logs', limit: 0 },
 			{ t: 'logs', limit: 501 },
 			{ t: 'logs', limit: 'all' }
-		].entries()) {
-			ws.send(JSON.stringify({ ...bad, id: `bad${i}` }));
-			await reply((m) => m.t === 'error' && m.id === `bad${i}` && m.err === 'bad_message');
+		]) {
+			assert.equal((await req(bad)).err, 'bad_message');
 		}
 
-		ws.send(JSON.stringify({ t: 'logs', limit: 3, id: 'l1' }));
-		const l = await reply((m) => m.t === 'logs_result' && m.id === 'l1');
+		const l = await req({ t: 'logs', limit: 3 });
+		assert.equal(l.t, 'logs_result');
 		assert.equal(l.lines.length, 3);
 		assert.ok(l.lines.every((x: Msg) => typeof x.ts === 'number' && typeof x.text === 'string'));
 		assert.ok(l.lines[0].ts <= l.lines[2].ts);
-		ws.send(JSON.stringify({ t: 'logs', id: 'l2' }));
-		const l2 = await reply((m) => m.t === 'logs_result' && m.id === 'l2');
+		const l2 = await req({ t: 'logs' });
 		assert.ok(l2.lines.length >= 3 && l2.lines.length <= 100);
+		assert.ok(msgs.length > 0);
 	} finally {
-		ws.close();
 		await server.stop();
 		await ctx.stop();
 		store.close();

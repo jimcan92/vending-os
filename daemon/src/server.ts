@@ -1,25 +1,22 @@
-// WebSocket API for the kiosk UI, bound to localhost.
+// WebSocket API for the kiosk server, bound to localhost. The full contract is in README.md.
 //
 // daemon → UI:
-//   {t:"snapshot", state}                 on connect
-//   {t:"state", patch}                    changed top-level keys of the state mirror
-//   {t:"event", event}                    controller event (credit, vend_ok, vend_failed, …)
-//   {t:"vend_result", id?, slot, ok, err?}
-//   {t:"sim_bill_result", id?, ok, amount, err?}
-//   {t:"sim_door_result", id?, ok, open}
-//   {t:"sales_result", id?, from, to, totals:{cash_in, sales, vends, failed}, items:[{slot, name, qty, total}], recent:[…]}
-//   {t:"logs_result", id?, lines:[{ts, text}]}
-//   {t:"error", id?, err}                 bad_message | unknown_type | not_simulator | no_store
-// UI → daemon:
-//   {t:"vend", slot, id?}
-//   {t:"sim_bill", amount, id?}           simulator only
-//   {t:"sim_door", open, id?}             simulator only: flip the simulated door switch
-//   {t:"sales", from, to, id?}            from/to: epoch ms or ISO date string, from <= to
-//   {t:"logs", limit?, id?}               limit 1…500, default 100
+//   {t:"snapshot", state, simulator, sim}   on connect (sim: simulator outputs or null)
+//   {t:"state", patch}                      changed top-level keys of the state mirror
+//   {t:"event", event}                      controller event (bill, credit, accepting, door, vend_ok, …)
+//   {t:"vend_recovered", outcome}           a vend result learned from status.last_vend
+//   {t:"sim", sim}                          simulator outputs changed (LEDs, buzzer, door, credit)
+//   {t:"<request>_result", id?, ok, …}      one answer per request
+//   {t:"error", id?, err}                   bad_message | unknown_type | not_simulator | no_store
+// UI → daemon (optional id echoed back):
+//   vend {slot, price} · test_motor {slot} · accept {on} · led {target, mode, color?, period_ms?}
+//   buzz {pattern} | {tones} · clear_credit {reason} · sales {from, to} · logs {limit?}
+//   sample_products · sim_bill {amount} · sim_door {open} · sim_reboot
 import { WebSocketServer, WebSocket } from 'ws';
-import { isObject } from './protocol.js';
-import type { Controller, ControllerState, StateKey } from './controller.js';
-import type { Simulator } from './simulator.js';
+import { MAX_PRICE, isObject, validReason, validateBuzz, validateLed } from './protocol.js';
+import { sampleSlots } from './sample-products.js';
+import type { Controller, ControllerState, StateKey, VendOutcome } from './controller.js';
+import type { SimState, Simulator } from './simulator.js';
 import type { Store } from './store.js';
 
 export const SIM_BILLS = [20, 50, 100, 200, 500, 1000] as const;
@@ -28,7 +25,7 @@ export interface ServerOptions {
 	host?: string;
 	port: number;
 	controller: Controller;
-	/** Set only when running against the simulator: enables `sim_bill`. */
+	/** Set only when running against the simulator: enables `sim_*` requests and `sim` messages. */
 	simulator?: Simulator | null;
 	/** If non-empty, only these Origin headers may connect. */
 	allowedOrigins?: string[];
@@ -69,6 +66,8 @@ export class UiServer {
 		wss.on('connection', (ws) => this.onConnection(ws));
 		this.c.on('change', this.onChange);
 		this.c.on('event', this.onEvent);
+		this.c.on('vend_done', this.onVendDone);
+		this.opts.simulator?.on('change', this.onSim);
 		return new Promise((resolve, reject) => {
 			wss.once('listening', () => {
 				const addr = wss.address();
@@ -82,6 +81,8 @@ export class UiServer {
 	async stop(): Promise<void> {
 		this.c.off('change', this.onChange);
 		this.c.off('event', this.onEvent);
+		this.c.off('vend_done', this.onVendDone);
+		this.opts.simulator?.off('change', this.onSim);
 		const wss = this.wss;
 		this.wss = null;
 		if (!wss) return;
@@ -99,6 +100,14 @@ export class UiServer {
 		this.broadcast({ t: 'event', event });
 	};
 
+	private onVendDone = (outcome: VendOutcome): void => {
+		if (outcome.recovered) this.broadcast({ t: 'vend_recovered', outcome });
+	};
+
+	private onSim = (sim: SimState): void => {
+		this.broadcast({ t: 'sim', sim });
+	};
+
 	private broadcast(msg: unknown): void {
 		if (!this.wss) return;
 		const data = JSON.stringify(msg);
@@ -106,12 +115,17 @@ export class UiServer {
 	}
 
 	private onConnection(ws: WebSocket): void {
-		send(ws, { t: 'snapshot', state: this.c.state, simulator: !!this.opts.simulator });
+		const sim = this.opts.simulator;
+		send(ws, { t: 'snapshot', state: this.c.state, simulator: !!sim, sim: sim ? sim.simState : null });
 		ws.on('message', (data, isBinary) => {
 			if (isBinary) return send(ws, { t: 'error', err: 'bad_message' });
 			void this.onMessage(ws, data.toString());
 		});
 		ws.on('error', () => ws.terminate());
+		ws.on('close', () => {
+			// No screen left: nobody can see the credit, so stop taking bills.
+			if (this.wss && this.wss.clients.size === 0) void this.c.accept(false);
+		});
 	}
 
 	private async onMessage(ws: WebSocket, text: string): Promise<void> {
@@ -129,13 +143,44 @@ export class UiServer {
 		const reqId = id as ReqId;
 		switch (msg.t) {
 			case 'vend': {
-				const slot = msg.slot;
-				if (!Number.isInteger(slot) || (slot as number) < 1 || (slot as number) > 999) {
+				const { slot, price } = msg;
+				if (!isSlot(slot) || !Number.isInteger(price) || (price as number) < 1 || (price as number) > MAX_PRICE) {
 					return send(ws, { t: 'error', id: reqId, err: 'bad_message' });
 				}
-				const r = await this.c.vend(slot as number);
-				return send(ws, { t: 'vend_result', id: reqId, slot, ...r });
+				const r = await this.c.vend(slot, price as number);
+				return send(ws, { t: 'vend_result', id: reqId, slot, price, ...r });
 			}
+			case 'test_motor': {
+				const slot = msg.slot;
+				if (!isSlot(slot)) return send(ws, { t: 'error', id: reqId, err: 'bad_message' });
+				const r = await this.c.testMotor(slot);
+				return send(ws, { t: 'test_motor_result', id: reqId, slot, ...r });
+			}
+			case 'accept': {
+				if (typeof msg.on !== 'boolean') return send(ws, { t: 'error', id: reqId, err: 'bad_message' });
+				const r = await this.c.accept(msg.on);
+				return send(ws, { t: 'accept_result', id: reqId, on: msg.on, ...r });
+			}
+			case 'led': {
+				const spec = validateLed(msg);
+				if (!spec) return send(ws, { t: 'error', id: reqId, err: 'bad_message' });
+				const r = await this.c.led(spec);
+				return send(ws, { t: 'led_result', id: reqId, ...r });
+			}
+			case 'buzz': {
+				const spec = validateBuzz(msg);
+				if (!spec) return send(ws, { t: 'error', id: reqId, err: 'bad_message' });
+				const r = await this.c.buzz(spec);
+				return send(ws, { t: 'buzz_result', id: reqId, ...r });
+			}
+			case 'clear_credit': {
+				const reason = msg.reason;
+				if (!validReason(reason) || reason.trim() === '') return send(ws, { t: 'error', id: reqId, err: 'bad_message' });
+				const r = await this.c.clearCredit(reason);
+				return send(ws, { t: 'clear_credit_result', id: reqId, ...r });
+			}
+			case 'sample_products':
+				return send(ws, { t: 'sample_products_result', id: reqId, items: sampleSlots() });
 			case 'sim_bill': {
 				const sim = this.opts.simulator;
 				if (!sim) return send(ws, { t: 'error', id: reqId, err: 'not_simulator' });
@@ -153,6 +198,12 @@ export class UiServer {
 				sim.setDoor(msg.open);
 				return send(ws, { t: 'sim_door_result', id: reqId, ok: true, open: msg.open });
 			}
+			case 'sim_reboot': {
+				const sim = this.opts.simulator;
+				if (!sim) return send(ws, { t: 'error', id: reqId, err: 'not_simulator' });
+				sim.reboot();
+				return send(ws, { t: 'sim_reboot_result', id: reqId, ok: true });
+			}
 			case 'sales': {
 				const store = this.opts.store;
 				if (!store) return send(ws, { t: 'error', id: reqId, err: 'no_store' });
@@ -160,16 +211,7 @@ export class UiServer {
 				const to = parseTime(msg.to);
 				if (from === null || to === null || from > to) return send(ws, { t: 'error', id: reqId, err: 'bad_message' });
 				const r = store.sales(from, to);
-				const names = new Map(this.c.state.catalog.map((i) => [i.slot, i.name]));
-				return send(ws, {
-					t: 'sales_result',
-					id: reqId,
-					from,
-					to,
-					totals: r.totals,
-					items: r.items.map((i) => ({ ...i, name: names.get(i.slot) ?? null })),
-					recent: r.recent.map((x) => ({ ...x, name: x.slot === null ? null : (names.get(x.slot) ?? null) }))
-				});
+				return send(ws, { t: 'sales_result', id: reqId, from, to, ...r });
 			}
 			case 'logs': {
 				const store = this.opts.store;
@@ -184,6 +226,10 @@ export class UiServer {
 				return send(ws, { t: 'error', id: reqId, err: 'unknown_type' });
 		}
 	}
+}
+
+function isSlot(v: unknown): v is number {
+	return Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 999;
 }
 
 function send(ws: WebSocket, msg: unknown): void {

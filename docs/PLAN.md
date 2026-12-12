@@ -16,7 +16,7 @@ leave room for coins and QR (GCash/Maya) later.
 | MCU | ESP32-S3 DevKitC, Arduino + FreeRTOS, PlatformIO envs `esp32-s3-devkitc-1` (v4) and `esp32-s3-v5` |
 | Machine | 6 × 10 = 60 slots, stock count 0–5 per slot (NVS), spiral motors via 74HC(T)595 matrix, cam feedback H1–H6, IR drop sensor, door switch |
 | Bills | TB74 **pulse** acceptor (1 pulse = ₱10). v5 can use **MDB** instead (mode jumper). MDB is off on v4 |
-| Display | DWIN DGUS II T5L, DMT10600C070 (7", 1024×600), UART on GPIO41/42 at 115200, `5A A5` frames, keypad entry |
+| Display (v1) | DWIN DGUS II T5L, DMT10600C070 (7", 1024×600), UART on GPIO41/42 at 115200, `5A A5` frames, keypad entry |
 | Vend logic | State machine `IDLE → STARTING → MOTOR_RUN → WAIT_DROP → FINISH / FAULT` lives **inside `src/dwin.cpp`** (3,000 lines). Credit is an atomic in `src/web.cpp`. Credit is kept on a failed vend |
 | Checks before a vend | slot range, price > 0, credit ≥ price, motor or slot test not busy, slot available (self-test), stock > 0 |
 | Records | `/txns.json` on LittleFS (BILL / VEND lines, rotation, carry totals, test mode) |
@@ -34,63 +34,58 @@ This is done on the vmcu branch `refactor/vend-core-native-usb`.
 ```
 ┌──────────── Mini PC (Debian 13 minimal) ─────────────┐
 │  Cage + Chromium --kiosk  →  SvelteKit kiosk UI      │
-│        (ads loop when idle, product grid, payment)   │
+│   products, prices, stock, sales, staff, ads, LEDs   │
 │                     ▲ WebSocket (localhost)          │
-│  vend-daemon (Node/TS) — mirror of state, SQLite log │
+│  vend-daemon (Node/TS) — link, SQLite log            │
 │                     ▲ USB CDC (/dev/vmcu)            │
 └─────────────────────┼────────────────────────────────┘
         ESP32-S3 native USB (GPIO19/20), one cable, no adapter
-              ESP32 (vmcu v5) — credit, vend rules, motors, bills, stock
+     ESP32 (vmcu v5.1) — I/O only: credit, bills, motors,
+                         LEDs, buzzer, door, WiFi OTA
 ```
 
-Decisions:
+Decisions (2026-12-11, protocol v2 — see `vmcu/docs/HOST_PROTOCOL.md`):
 
-- **The PC plugs into the ESP32's native USB port** (USB CDC). One cable, no
-  adapter. The same port is used for flashing. The DWIN UART stays as it is, so
-  DWIN keeps working until the host mode replaces it.
-- Open point: the native USB port also carries the human serial console today.
-  The host protocol either shares it (JSON lines vs. text commands, told apart by
-  the first character) or the console moves to UART0. Decide when building the
-  host link.
-- **The ESP32 stays the authority** for credit, prices, stock and every vend
-  check. The PC asks ("select slot 12", "vend"); the ESP32 decides and reports.
-  If the PC crashes, credit and motors are still safe.
-- **The ESP32 keeps `/txns.json`** as the record of truth. The PC mirrors each
-  event into SQLite for the UI, reports and later the remote dashboard.
-- The catalog (names, prices, sizes, stock, availability) stays on the ESP32 for
-  phase 1. The PC reads it at boot and on change.
+- **The mini PC is the only brain.** It owns products (name, size, price,
+  photo, slot), stock, availability, sales, staff, settings, and decides what
+  the LEDs and buzzer do.
+- **The ESP32 is an I/O controller.** It runs a motor when told
+  (`vend {slot, price}`), counts bills, holds the credit, drives the LEDs and
+  buzzer, and reports the door, bills, credit and motor results. It knows
+  nothing about products.
+- **The ESP32 still guards the money:** it never vends without enough credit,
+  deducts only on a successful vend, keeps credit on a motor fault, and saves
+  credit to flash so a PC crash or power cut never loses it.
+- **No DWIN UI, no catalog, no web operator panel in the firmware.** The DWIN
+  connector stays on the v5.1 board, unused (future board revisions may drop
+  it). WiFi stays only for OTA firmware updates.
+- The acceptor takes bills only while the PC is attached and has asked for it,
+  so no one inserts a bill when there is no screen to show the credit.
+- The PC plugs into the ESP32's native USB port (USB CDC); the boot log and the
+  text console share it with the protocol (`~` frames).
 
 ## Build order
 
-1. **Firmware refactor (vmcu repo, in progress).** v5 only (v4 code removed);
-   mode jumper to GPIO2 and native USB CDC as `Serial`; vend state machine and
-   credit moved out of `dwin.cpp`/`web.cpp` into a `vend` module with a listener
-   interface and no display code; serial console split into `console.cpp`.
-   Test on the bench with the DWIN still attached.
-2. **Host protocol + `host_link` module.** Registers on the `vend` listener and
-   talks over the native USB port. JSON lines, one object per line, with `seq`,
-   and an `ack` for every command.
-   - ESP32 → PC events: `hello {fw, board, slots}`, `credit {total, added, source}`,
-     `vend_started {slot}`, `vend_ok {slot, amount, txn_id}`,
-     `vend_fail {slot, reason}`, `stock {slot, count}`, `door {open}`, `fault {...}`
-   - PC → ESP32 commands: `get_catalog`, `get_status`, `select {slot}`,
-     `vend {slot}`, `cancel`, `ping`
-   - Heartbeat both ways. If the PC goes quiet, the ESP32 inhibits the bill
-     acceptor (no one sees the credit) and keeps any credit already taken.
-3. **ESP32 simulator** in the daemon (mock mode) that speaks the same protocol,
-   so the UI can be built on a laptop without hardware.
-4. **vend-daemon:** owns `/dev/vmcu`, keeps a mirror of machine state, logs
-   events to SQLite, and serves a WebSocket on localhost for the UI.
-5. **Kiosk UI** (this SvelteKit app): attract/ads loop when idle, product grid,
-   credit and "press vend" flow, fault and sold-out screens. Ads start as a local
-   playlist (mp4/jpg).
-6. **OS provisioning script** (bash) that turns a fresh Debian install into the kiosk:
+1. ~~Firmware refactor~~ (done, vmcu `refactor/vend-core-native-usb`): v5.1
+   only, mode jumper on GPIO2, native USB CDC, `vend` module, console module.
+2. ~~Host protocol v1 + `host_link`~~ (done, same branch).
+3. ~~ESP32 simulator, vend-daemon, kiosk UI, staff mode~~ (done, protocol v1).
+4. **Protocol v2: I/O controller** (vmcu branch `feat/io-controller`):
+   remove DWIN UI, catalog, stock and web panel; `vend {slot, price}`,
+   `test_motor`, `accept`, `led`, `buzz`, `clear_credit`, `door`/`bill`/
+   `accepting` events, credit saved in NVS, offline light, WiFi OTA only.
+5. **Daemon + simulator on v2.**
+6. **Kiosk on v2:** products database and Products page (name, size, price,
+   photo, slot), stock and refill, test motor, LED and buzzer cues, staff
+   "clear credit".
+7. **OS provisioning script** (bash) that turns a fresh Debian install into the kiosk:
    - auto-login `kiosk` user
    - systemd units for the daemon, the UI and Cage
    - udev rule for a stable `/dev/vmcu` (Espressif USB VID 303a + serial number)
    - no TTY switching and no screen blanking
    - read-only root (overlayfs) and a hardware watchdog
-7. **Field test** on the real machine, side by side with a DWIN machine.
+   - firmware flashing over USB from the PC
+8. **Field test** on the real machine.
 
 ## Phase 2
 
@@ -99,14 +94,12 @@ Decisions:
   the payment and sends a `credit` command, so the ESP32 needs an authenticated
   "add credit from host" path.
 - Remote dashboard for sales, stock and ads
-- Move the operator panel off the ESP32 onto the PC (optional)
 - Remote access through Tailscale or cloudflared
 
 ## Open questions
 
-- Should the ESP32 keep the DWIN path as a fallback, or drop it once the host
-  mode works? (Kept for now: it is the only working display.)
-- v4 hardware files (`hardware/vmcu-v4.*`, `releases/vmcu-v4-*.bin`) are still
-  in the vmcu repo: delete or archive?
-- `vending-os` currently sits inside the `/home/jimcan/dev/projects` git repo.
-  It should probably get its own repo.
+- Should the controller beep by itself on a bill if the PC is slow? (Draft: no.)
+- Should a normal vend be allowed with the door open? (Draft: no; staff use
+  `test_motor`.)
+- Moving a machine from v1 firmware: products are entered again on the PC (v2
+  has no catalog to import).

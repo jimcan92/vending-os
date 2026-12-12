@@ -1,9 +1,20 @@
 import type { RequestHandler } from './$types';
 import { daemon } from '#lib/server/daemon.ts';
+import { brain } from '#lib/server/kiosk-brain.ts';
+import { onProducts, shopCatalog } from '#lib/server/products.ts';
 import { getSettings, onSettings } from '#lib/server/staff.ts';
 import { defaultSettings } from '#lib/settings.ts';
 
 const HEARTBEAT_MS = 15_000;
+
+function catalog() {
+	try {
+		return shopCatalog(daemon().controllerState?.machine ?? null);
+	} catch (e) {
+		console.error('[products] read failed:', (e as Error).message);
+		return [];
+	}
+}
 
 function settingsOrDefault() {
 	try {
@@ -34,11 +45,13 @@ export const GET: RequestHandler = ({ request }) => {
 				write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 
 			write('retry: 2000\n\n');
-			send('snapshot', { ...d.snapshot(), settings: settingsOrDefault() });
-			const off = d.subscribe((msg) =>
-				send(msg.type, msg.type === 'snapshot' ? { ...msg.data, settings: settingsOrDefault() } : msg.data)
-			);
+			const full = () => ({ ...d.snapshot(), settings: settingsOrDefault(), products: catalog() });
+			send('snapshot', full());
+			const off = d.subscribe((msg) => send(msg.type, msg.type === 'snapshot' ? full() : msg.data));
 			const offSettings = onSettings((s) => send('settings', s));
+			const offProducts = onProducts(() => send('products', catalog()));
+			// This screen counts for bill acceptance while it is connected.
+			const releaseScreen = brain().addScreen();
 			const hb = setInterval(() => write(': hb\n\n'), HEARTBEAT_MS);
 
 			cleanup = () => {
@@ -46,6 +59,8 @@ export const GET: RequestHandler = ({ request }) => {
 				closed = true;
 				off();
 				offSettings();
+				offProducts();
+				releaseScreen();
 				clearInterval(hb);
 				try {
 					controller.close();

@@ -29,7 +29,17 @@
 		settings_saved: 'Settings saved',
 		staff_added: 'Staff added',
 		staff_disabled: 'Staff disabled',
-		pin_reset: 'PIN reset'
+		pin_reset: 'PIN reset',
+		product_saved: 'Product saved',
+		product_copied: 'Product copied',
+		photo_saved: 'Photo saved',
+		photo_removed: 'Photo removed',
+		stock_set: 'Stock changed',
+		stock_fill_all: 'Filled all slots',
+		stock_fill_row: 'Filled a row',
+		motor_test: 'Motor test',
+		credit_cleared: 'Credit cleared',
+		credit_clear_failed: 'Clear credit failed'
 	};
 
 	function startPin(p: NonNullable<typeof pinFor>) {

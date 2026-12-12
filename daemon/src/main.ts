@@ -24,7 +24,6 @@ async function main(): Promise<void> {
 	if (portPath === 'sim') {
 		sim = new Simulator({
 			failSlot: envInt('SIM_FAIL_SLOT', 23),
-			hostRequired: process.env.SIM_HOST_REQUIRED === '1',
 			chatterMs: 10_000
 		});
 		transport = new SimTransport(sim);

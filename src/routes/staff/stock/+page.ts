@@ -1,7 +1,14 @@
 import type { PageLoad } from './$types';
 import { staffGet } from '#lib/staff-client.ts';
-import type { Snapshot } from '#lib/types.ts';
+import type { Item } from '#lib/types.ts';
+
+export interface ProductsData {
+	ok: boolean;
+	items: Item[];
+	cols: number;
+	canEdit: boolean;
+}
 
 export const load: PageLoad = async ({ fetch }) => ({
-	machine: await staffGet<Snapshot & { ok: boolean }>(fetch, '/api/staff/machine')
+	products: await staffGet<ProductsData>(fetch, '/api/staff/products')
 });
