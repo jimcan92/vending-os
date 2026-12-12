@@ -1,0 +1,74 @@
+#!/bin/bash
+# vmcu-udev: write the udev rule that names the vmcu controller /dev/vmcu.
+#
+#   vmcu-udev          write /etc/udev/rules.d/99-vmcu.rules from kiosk.conf and apply it
+#   vmcu-udev --list   show attached Espressif USB serial devices and their serial numbers
+#
+# The vmcu firmware (env esp32-s3-v5) builds with ARDUINO_USB_MODE=1 and
+# ARDUINO_USB_CDC_ON_BOOT=1: the console and host link run on the ESP32-S3's
+# built-in USB-Serial/JTAG controller, USB ID 303a:1001 (the ROM download
+# mode uses the same ID, so /dev/vmcu stays valid while flashing). Its serial
+# number is the chip MAC. Set VMCU_SERIAL in /etc/vending-os/kiosk.conf to pin
+# one board, e.g. when a second Espressif board is plugged in on the bench.
+set -euo pipefail
+
+CONF=/etc/vending-os/kiosk.conf
+RULE=/etc/udev/rules.d/99-vmcu.rules
+VID=303a
+PID=1001
+
+die() { echo "vmcu-udev: $*" >&2; exit 1; }
+
+conf_get() {
+	[ -r "$CONF" ] || return 0
+	sed -n "s/^$1=//p" "$CONF" | tail -n 1 | tr -d '"'"'"
+}
+
+list() {
+	local found=0 dev
+	for dev in /dev/ttyACM* /dev/ttyUSB*; do
+		[ -e "$dev" ] || continue
+		local vid pid serial
+		vid=$(udevadm info -q property -n "$dev" | sed -n 's/^ID_VENDOR_ID=//p')
+		pid=$(udevadm info -q property -n "$dev" | sed -n 's/^ID_MODEL_ID=//p')
+		serial=$(udevadm info -q property -n "$dev" | sed -n 's/^ID_SERIAL_SHORT=//p')
+		[ "$vid" = "$VID" ] || continue
+		found=1
+		printf '%s  %s:%s  serial=%s\n' "$dev" "$vid" "$pid" "${serial:-?}"
+	done
+	[ "$found" = 1 ] || echo "no Espressif (303a) USB serial device found"
+	if [ -L /dev/vmcu ]; then echo "/dev/vmcu -> $(readlink -f /dev/vmcu)"; else echo "/dev/vmcu: not present"; fi
+}
+
+case "${1:-}" in
+	--list) list; exit 0 ;;
+	"") ;;
+	-h | --help) sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+	*) die "unknown option: $1 (try --help)" ;;
+esac
+
+[ "$(id -u)" = 0 ] || die "run as root"
+
+serial=$(conf_get VMCU_SERIAL)
+if [ -n "$serial" ] && ! [[ "$serial" =~ ^[A-Za-z0-9:._-]+$ ]]; then
+	die "VMCU_SERIAL has unexpected characters: $serial"
+fi
+match="SUBSYSTEM==\"tty\", ATTRS{idVendor}==\"$VID\", ATTRS{idProduct}==\"$PID\""
+[ -z "$serial" ] || match="$match, ATTRS{serial}==\"$serial\""
+
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+cat >"$tmp" <<EOF
+# Written by vmcu-udev from $CONF (VMCU_SERIAL=${serial:-<any>}). Do not edit; re-run vmcu-udev.
+# vmcu ESP32-S3 native USB (USB-Serial/JTAG, $VID:$PID) -> /dev/vmcu
+$match, SYMLINK+="vmcu", GROUP="dialout", MODE="0660", ENV{ID_MM_DEVICE_IGNORE}="1"
+EOF
+
+if cmp -s "$tmp" "$RULE"; then
+	echo "vmcu-udev: $RULE unchanged"
+else
+	install -m 0644 "$tmp" "$RULE"
+	echo "vmcu-udev: wrote $RULE (serial ${serial:-any})"
+fi
+udevadm control --reload
+udevadm trigger --subsystem-match=tty --action=change

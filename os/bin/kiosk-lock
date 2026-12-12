@@ -1,0 +1,101 @@
+#!/bin/bash
+# kiosk-lock: read-only root filesystem for the kiosk (Debian's overlayroot).
+#
+#   kiosk-lock status   configured mode, what is mounted now, where the data lives
+#   kiosk-lock on       from the next boot: / is read-only, changes go to RAM
+#   kiosk-lock off      from the next boot: / is writable again
+#
+# How it works: the overlayroot package adds an initramfs step that mounts the
+# real root read-only at /media/root-ro and puts a tmpfs overlay on top, so
+# anything written to / (including /etc, /opt, /var/log) is gone after a
+# reboot. kiosk-lock writes /etc/overlayroot.local.conf on the real root:
+#   overlayroot="tmpfs:swap=1,recurse=0"
+# recurse=0 overlays only "/": other filesystems in /etc/fstab (a /home or
+# data partition, and the bind mount of /var/lib/vending-os from it) stay
+# read-write, so sales, staff, settings and product photos persist.
+#
+# "on" refuses when /var/lib/vending-os is on the root filesystem: that data
+# would be thrown away at every boot. install.sh sets up the data mount when
+# /home (or /var/lib/vending-os itself) is a separate partition.
+#
+# Locked and need a one-off writable boot? In GRUB press "e" and add
+# overlayroot=disabled to the "linux" line (see os/README.md).
+set -euo pipefail
+
+DATA=/var/lib/vending-os
+CONF=/etc/overlayroot.local.conf
+LOCKED_VALUE='overlayroot="tmpfs:swap=1,recurse=0"'
+
+die() { echo "kiosk-lock: $*" >&2; exit 1; }
+
+active() { [ "$(findmnt -n -o FSTYPE /)" = overlay ]; }
+
+# The config on the real root (the lower layer when locked).
+real_conf() {
+	if active; then
+		local lower
+		lower=$(findmnt -n -o OPTIONS / | tr ',' '\n' | sed -n 's/^lowerdir=//p' | head -n 1)
+		echo "${lower:-/media/root-ro}$CONF"
+	else
+		echo "$CONF"
+	fi
+}
+
+configured() { [ -f "$(real_conf)" ] && grep -qx "$LOCKED_VALUE" "$(real_conf)"; }
+
+# Separate when DATA is, or sits under, a mount other than "/".
+data_separate() { [ -d "$DATA" ] && [ "$(findmnt -n -o TARGET -T "$DATA")" != / ]; }
+
+status() {
+	if configured; then echo "configured: locked (from next boot)"; else echo "configured: unlocked"; fi
+	if active; then echo "now:        locked (root is an overlay, writes go to RAM)"; else echo "now:        unlocked (root is writable)"; fi
+	if data_separate; then
+		echo "data:       $DATA on $(findmnt -n -o SOURCE -T "$DATA") (persistent when locked)"
+	else
+		echo "data:       $DATA is on the root filesystem (kiosk-lock on is refused)"
+	fi
+	grep -qw 'overlayroot=disabled' /proc/cmdline && echo "note:       booted with overlayroot=disabled on the kernel command line"
+	true
+}
+
+write_real() {
+	# write_real <content|""> : set or clear the config on the real root.
+	if active; then
+		command -v overlayroot-chroot >/dev/null || die "overlayroot-chroot not found"
+		if [ -n "$1" ]; then
+			overlayroot-chroot /bin/sh -c "printf '%s\n' '$1' > $CONF"
+		else
+			overlayroot-chroot /bin/rm -f "$CONF"
+		fi
+	elif [ -n "$1" ]; then
+		printf '%s\n' "$1" >"$CONF"
+	else
+		rm -f "$CONF"
+	fi
+}
+
+cmd=${1:-status}
+case "$cmd" in
+	status) status ;;
+	on)
+		[ "$(id -u)" = 0 ] || die "run as root"
+		dpkg -s overlayroot >/dev/null 2>&1 || die "overlayroot is not installed (re-run os/install.sh)"
+		data_separate || die "$DATA is on the root filesystem; its data would be lost at every reboot.
+Give it its own filesystem first (a /home partition or a partition mounted at $DATA), then re-run os/install.sh."
+		# Make sure the current initramfs has the overlayroot step.
+		active || update-initramfs -u
+		write_real "$LOCKED_VALUE"
+		echo "kiosk-lock: locked from the next boot. Reboot now: systemctl reboot"
+		;;
+	off)
+		[ "$(id -u)" = 0 ] || die "run as root"
+		write_real ""
+		if active; then
+			echo "kiosk-lock: unlocked from the next boot (this boot stays locked). Reboot now: systemctl reboot"
+		else
+			echo "kiosk-lock: unlocked"
+		fi
+		;;
+	-h | --help) sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0" ;;
+	*) die "usage: kiosk-lock on|off|status" ;;
+esac

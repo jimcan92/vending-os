@@ -1,0 +1,47 @@
+[Unit]
+Description=vending-os kiosk screen (Cage + Chromium on tty1)
+After=systemd-user-sessions.service getty@tty1.service vending-os.service
+Wants=vending-os.service
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=kiosk
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+EnvironmentFile=/etc/vending-os/kiosk.conf
+Environment=XDG_SESSION_TYPE=wayland
+# Fresh Chromium profile on every start (no "restore pages" bubble, nothing kept).
+RuntimeDirectory=kiosk-ui
+RuntimeDirectoryMode=0700
+# Cage without -s: no VT switching (Ctrl+Alt+Fn) from the kiosk.
+# Cage runs as a child of sh on purpose: when Cage fails before starting its
+# client (no Wayland socket, wlroots backend not ready), Cage 0.2.0's cleanup
+# calls waitpid(0), i.e. waits for any child in its process group. As the main
+# process, Cage's children include the (sd-pam) process that PAMName= adds,
+# which only exits with Cage, so Cage would hang forever on a black screen and
+# Restart= would never fire. Under sh, (sd-pam) is the shell's child, Cage's
+# waitpid returns at once, Cage exits, and the unit restarts.
+ExecStart=/bin/sh -c '/usr/bin/cage -d -- /usr/local/lib/vending-os/kiosk-session; exit $$?'
+Restart=always
+RestartSec=3
+TimeoutStopSec=10
+
+# Light hardening only: Chromium needs the GPU, input via logind, user namespaces.
+ProtectSystem=full
+# Not ProtectHome=: it also hides /run/user, where Cage creates its Wayland
+# socket (XDG_RUNTIME_DIR from the PAM session); Cage then fails to start.
+InaccessiblePaths=-/home -/root
+PrivateTmp=yes
+
+[Install]
+WantedBy=graphical.target

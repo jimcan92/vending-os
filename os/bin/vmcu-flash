@@ -1,0 +1,103 @@
+#!/bin/bash
+# vmcu-flash: flash the vmcu ESP32-S3 over the kiosk's USB cable (/dev/vmcu).
+#
+#   vmcu-flash <dir>                  RECOMMENDED. A folder with bootloader.bin,
+#                                     partitions.bin, boot_app0.bin, firmware.bin;
+#                                     written at 0x0, 0x8000, 0xe000, 0x10000.
+#   vmcu-flash --app <firmware.bin>   app only at 0x10000, and clears otadata
+#                                     (0xe000) so the board boots it even after
+#                                     an earlier WiFi OTA moved it to app1.
+#   vmcu-flash --merged <file.bin>    a merge_bin image written at 0x0.
+#                                     ERASES NVS (saved credit, board name, WiFi,
+#                                     OTA password): merge_bin fills the gap at
+#                                     0x9000-0xdfff with 0xFF. Only for new boards.
+#
+# Options: --port <dev> (default: /dev/vmcu resolved), --baud <n> (default 921600).
+# Stops vend-daemon while flashing and starts it again afterwards.
+# NVS (0x9000, 20 KB) is never written by the first two modes, so the credit
+# the controller holds survives an update.
+#
+# Build the folder on a PC with PlatformIO, in the vmcu repo:
+#   pio run -e esp32-s3-v5
+#   mkdir -p vmcu-fw && cp .pio/build/esp32-s3-v5/{bootloader,partitions,firmware}.bin vmcu-fw/
+#   cp ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin vmcu-fw/
+# Copy vmcu-fw/ to the kiosk (USB stick or scp) and run: sudo vmcu-flash vmcu-fw
+set -euo pipefail
+
+die() { echo "vmcu-flash: $*" >&2; exit 1; }
+usage() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit "${1:-1}"; }
+
+mode=dir port="" baud=921600 target=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--app) mode=app ;;
+		--merged) mode=merged ;;
+		--port) [ $# -ge 2 ] || usage; port=$2; shift ;;
+		--baud) [ $# -ge 2 ] || usage; baud=$2; shift ;;
+		-h | --help) usage 0 ;;
+		-*) die "unknown option: $1" ;;
+		*) [ -z "$target" ] || usage; target=$1 ;;
+	esac
+	shift
+done
+[ -n "$target" ] || usage
+[ "$(id -u)" = 0 ] || die "run as root (sudo vmcu-flash ...)"
+
+if command -v esptool >/dev/null; then ESPTOOL=esptool
+elif command -v esptool.py >/dev/null; then ESPTOOL=esptool.py
+else die "esptool not found (apt install esptool)"; fi
+
+# Two bytes at an offset, as hex ("e9", "aa50").
+hexat() { od -An -tx1 -j "$2" -N "$3" "$1" 2>/dev/null | tr -d ' \n'; }
+
+is_image() { [ -s "$1" ] && [ "$(hexat "$1" 0 1)" = e9 ]; }
+
+args=()
+case "$mode" in
+	dir)
+		[ -d "$target" ] || die "$target is not a folder (use --app or --merged for a single file)"
+		for f in bootloader partitions boot_app0 firmware; do
+			[ -s "$target/$f.bin" ] || die "missing $target/$f.bin"
+		done
+		is_image "$target/bootloader.bin" || die "bootloader.bin is not an ESP image"
+		is_image "$target/firmware.bin" || die "firmware.bin is not an ESP image"
+		[ "$(hexat "$target/partitions.bin" 0 2)" = aa50 ] || die "partitions.bin is not a partition table"
+		args=(0x0 "$target/bootloader.bin" 0x8000 "$target/partitions.bin"
+			0xe000 "$target/boot_app0.bin" 0x10000 "$target/firmware.bin")
+		;;
+	app)
+		is_image "$target" || die "$target is not an ESP app image"
+		[ "$(hexat "$target" 32768 2)" != aa50 ] || die "$target looks like a merged image (partition table at 0x8000); use --merged"
+		args=(0x10000 "$target")
+		;;
+	merged)
+		is_image "$target" || die "$target is not an ESP image"
+		[ "$(hexat "$target" 32768 2)" = aa50 ] || die "$target has no partition table at 0x8000; not a merged image"
+		echo "WARNING: a merged image erases NVS: saved credit, board name, WiFi and OTA password."
+		read -r -p "Type ERASE to continue: " answer
+		[ "$answer" = ERASE ] || die "cancelled"
+		args=(0x0 "$target")
+		;;
+esac
+
+if [ -z "$port" ]; then
+	[ -e /dev/vmcu ] || die "/dev/vmcu not found (board plugged in? see vmcu-udev --list), or pass --port"
+	port=$(readlink -f /dev/vmcu)
+fi
+[ -c "$port" ] || die "$port is not a serial device"
+
+was_active=0
+if systemctl is-active --quiet vend-daemon; then
+	was_active=1
+	echo "vmcu-flash: stopping vend-daemon"
+	systemctl stop vend-daemon
+fi
+restart() { [ "$was_active" = 1 ] && { echo "vmcu-flash: starting vend-daemon"; systemctl start vend-daemon; }; true; }
+trap restart EXIT
+
+common=(--chip esp32s3 --port "$port" --baud "$baud" --before default_reset)
+if [ "$mode" = app ]; then
+	"$ESPTOOL" "${common[@]}" --after no_reset erase_region 0xe000 0x2000
+fi
+"$ESPTOOL" "${common[@]}" --after hard_reset write_flash "${args[@]}"
+echo "vmcu-flash: done"

@@ -1,0 +1,62 @@
+#!/bin/bash
+# Runs inside Cage as the kiosk user (kiosk-ui.service): rotate the screen,
+# wait for the kiosk web server, then run Chromium full screen.
+set -uo pipefail
+
+port=${PORT:-3003}
+url=${URL:-}
+[ -n "$url" ] || url="http://localhost:${port}/"
+rotate=${ROTATE:-normal}
+
+log() { echo "kiosk-session: $*" >&2; }
+
+case "$rotate" in
+	normal | 90 | 180 | 270) ;;
+	*)
+		log "ROTATE=$rotate is not normal, 90, 180 or 270; using normal"
+		rotate=normal
+		;;
+esac
+
+if [ "$rotate" != normal ]; then
+	# Output names are the unindented lines of wlr-randr's listing.
+	mapfile -t outputs < <(wlr-randr 2>/dev/null | awk '/^[^ \t]/ {print $1}')
+	[ "${#outputs[@]}" -gt 0 ] || log "wlr-randr found no outputs; rotation not applied"
+	for out in "${outputs[@]}"; do
+		wlr-randr --output "$out" --transform "$rotate" || log "could not rotate $out"
+	done
+fi
+
+# Wait for the app: any HTTP answer counts (curl prints 000 when nothing answers).
+n=0
+until [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "$url")" != 000 ]; do
+	n=$((n + 1))
+	[ $((n % 15)) -eq 1 ] && log "waiting for $url"
+	sleep 1
+done
+
+profile="${RUNTIME_DIRECTORY:-/run/kiosk-ui}/chromium"
+rm -rf "$profile"
+mkdir -p "$profile"
+export XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+
+exec chromium \
+	--ozone-platform=wayland \
+	--kiosk \
+	--user-data-dir="$profile" \
+	--no-first-run \
+	--no-default-browser-check \
+	--noerrdialogs \
+	--disable-infobars \
+	--disable-session-crashed-bubble \
+	--hide-crash-restore-bubble \
+	--disable-features=Translate,TranslateUI,MediaRouter,HardwareMediaKeyHandling,OverscrollHistoryNavigation,TouchpadOverscrollHistoryNavigation \
+	--overscroll-history-navigation=0 \
+	--disable-pinch \
+	--autoplay-policy=no-user-gesture-required \
+	--disable-background-networking \
+	--disable-component-update \
+	--disable-sync \
+	--check-for-update-interval=31536000 \
+	--password-store=basic \
+	"$url"

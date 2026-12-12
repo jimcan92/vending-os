@@ -1,0 +1,19 @@
+{
+	"DeveloperToolsAvailability": 2,
+	"TranslateEnabled": false,
+	"PasswordManagerEnabled": false,
+	"AutofillAddressEnabled": false,
+	"AutofillCreditCardEnabled": false,
+	"BrowserSignin": 0,
+	"SyncDisabled": true,
+	"MetricsReportingEnabled": false,
+	"SpellcheckEnabled": false,
+	"PromotionalTabsEnabled": false,
+	"BackgroundModeEnabled": false,
+	"PrintingEnabled": false,
+	"DownloadRestrictions": 3,
+	"DefaultNotificationsSetting": 2,
+	"DefaultGeolocationSetting": 2,
+	"AutoplayAllowed": true,
+	"URLBlocklist": ["file://*", "chrome://*", "chrome-extension://*", "view-source:*", "devtools://*"]
+}

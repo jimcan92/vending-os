@@ -1,0 +1,27 @@
+#!/bin/bash
+# vending-os-update: install a new version of the kiosk from a checkout.
+#
+#   sudo vending-os-update /path/to/new/checkout
+#
+# Runs that checkout's os/install.sh, which copies it to /opt/vending-os.next,
+# installs dependencies, builds the kiosk and the daemon there, then swaps it
+# in (the old copy is kept as /opt/vending-os.prev) and restarts the services.
+# Data in /var/lib/vending-os and /etc/vending-os/kiosk.conf are kept.
+# Refused while kiosk-lock is active (the update would vanish at reboot).
+#
+# Roll back to the previous build:
+#   sudo systemctl stop kiosk-ui vending-os vend-daemon
+#   sudo mv /opt/vending-os /opt/vending-os.bad && sudo mv /opt/vending-os.prev /opt/vending-os
+#   sudo systemctl start vend-daemon vending-os kiosk-ui
+set -euo pipefail
+
+die() { echo "vending-os-update: $*" >&2; exit 1; }
+
+[ $# -eq 1 ] || die "usage: vending-os-update /path/to/new/checkout"
+case "$1" in -h | --help) sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0 ;; esac
+[ "$(id -u)" = 0 ] || die "run as root"
+src=$(cd "$1" && pwd) || die "no such folder: $1"
+[ -f "$src/package.json" ] && [ -f "$src/os/install.sh" ] || die "$src is not a vending-os checkout"
+[ "$(findmnt -n -o FSTYPE /)" != overlay ] || die "root is locked; run 'kiosk-lock off', reboot, update, then 'kiosk-lock on'"
+
+exec bash "$src/os/install.sh"
