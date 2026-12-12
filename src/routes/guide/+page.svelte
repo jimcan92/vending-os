@@ -11,6 +11,21 @@
 	] as const;
 
 	let video: HTMLVideoElement | undefined = $state();
+	let muted = $state(true);
+
+	// Start muted (the autoplay attribute alone can run before hydration sets muted, and an
+	// unmuted autoplay is blocked).
+	$effect(() => {
+		if (!video) return;
+		video.muted = true;
+		video.play().catch(() => {});
+	});
+
+	function unmute() {
+		if (!video) return;
+		muted = false;
+		void video.play();
+	}
 
 	function seek(t: string) {
 		if (!video) return;
@@ -31,15 +46,29 @@
 			<p class="text-white/70">Vending machine guide · 中文旁白，中英字幕 / Mandarin narration, Chinese and English captions</p>
 		</header>
 
-		<!-- svelte-ignore a11y_media_has_caption -- captions are burned into the video -->
-		<video
-			bind:this={video}
-			class="aspect-video w-full rounded-xl bg-black"
-			src="/guide/video.mp4"
-			controls
-			playsinline
-			preload="metadata"
-		></video>
+		<div class="relative">
+			<!-- svelte-ignore a11y_media_has_caption -- captions are burned into the video -->
+			<!-- app.css turns off pointer events on every video (kiosk ads); this one needs its controls. -->
+			<video
+				bind:this={video}
+				bind:muted
+				class="aspect-video w-full rounded-xl bg-black"
+				style="pointer-events: auto"
+				src="/guide/video.mp4"
+				controls
+				playsinline
+				preload="auto"
+			></video>
+			{#if muted}
+				<!-- Browsers only autoplay muted video; one tap turns the narration on. -->
+				<button
+					class="absolute top-3 left-3 rounded-lg bg-white px-4 py-2 font-semibold text-black shadow-lg"
+					onclick={unmute}
+				>
+					🔊 開啟聲音 · Tap for sound
+				</button>
+			{/if}
+		</div>
 
 		<a
 			class="self-start rounded-lg bg-white px-5 py-3 font-semibold text-black"
