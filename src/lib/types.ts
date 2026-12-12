@@ -184,6 +184,8 @@ export interface Snapshot {
 	products?: Item[];
 	/** Effective kiosk settings (added by /api/stream). */
 	settings?: import('./settings').KioskSettings;
+	/** Staff mode is open (added by /api/stream; bills are paused meanwhile). */
+	staff?: boolean;
 }
 
 export interface VendResult {

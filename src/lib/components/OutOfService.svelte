@@ -12,7 +12,7 @@
 		<BrandBadge class="size-40 lg:size-48" />
 		<h1 class="font-display text-5xl font-black">We'll be right back</h1>
 		<p class="max-w-2xl text-2xl font-semibold text-aqua-light">
-			The machine is taking a short break. Please do not insert bills right now.
+			Machine offline — bills can't be taken right now.
 		</p>
 		{#if kiosk.credit > 0}
 			<p class="rounded-2xl border-2 border-credit/60 bg-credit/10 px-6 py-4 text-2xl font-bold">

@@ -20,7 +20,11 @@
 		message = r.ok ? okText : `${label}: ${r.err ?? 'error'}`;
 	}
 
-	const insert = (amount: number) => run(() => kiosk.simBill(amount), `Inserted ${peso(amount)}`, 'Refused');
+	const insert = (amount: number) =>
+		run(async () => {
+			const r = await kiosk.simBill(amount);
+			return r.ok || r.err !== 'not_accepting' ? r : { ok: false, err: 'acceptor off, bill pushed back' };
+		}, `Inserted ${peso(amount)}`, `${peso(amount)} refused`);
 	function toggleDoor() {
 		const want = !kiosk.doorOpen;
 		return run(() => kiosk.simDoor(want), `Door ${want ? 'opened' : 'closed'}`, 'Door');

@@ -19,6 +19,7 @@
 	} from '#lib/settings.ts';
 	import LedDot from '#lib/components/LedDot.svelte';
 	import { staffPost } from '#lib/staff-client.ts';
+	import { canEditSettings, whoMay } from '#lib/roles.ts';
 	import { setLiveSettings } from '#lib/live.svelte.ts';
 	import { staffLeave } from '#lib/staff-leave.svelte.ts';
 	import { liftToasts, toast, toastError } from '#lib/toast.svelte.ts';
@@ -178,13 +179,13 @@
 				{/if}
 			</button>
 		{/each}
-		<p class="hidden pt-2 text-base text-muted wide:block">Colours and the logo are set in brand.ts, not here.</p>
+		<p class="hidden pt-2 text-base text-muted wide:block">Colours and the logo are set by your installer.</p>
 	</nav>
 
 	<div class="flex min-w-0 flex-col gap-4">
 	{#if ro}
 		<p class="rounded-2xl border-2 border-gold/60 bg-gold/10 p-4 text-lg font-bold text-gold">
-			View only. Only an owner or admin can change settings.
+			View only. {whoMay(canEditSettings)} can change settings.
 		</p>
 	{/if}
 
@@ -298,7 +299,7 @@
 				Attract mode (ads when idle) <span>{form.ads.enabled ? 'On' : 'Off'}</span>
 			</button>
 			{#if form.ads.items.length === 0}
-				<p class="text-lg text-muted">No ads in static/ads/manifest.json.</p>
+				<p class="text-lg text-muted">No ad pictures or videos yet.</p>
 			{/if}
 			<div class="grid gap-2 min-[1300px]:wide:grid-cols-2">
 			{#each form.ads.items as ad, i (ad.src)}
@@ -317,12 +318,12 @@
 				</div>
 			{/each}
 			</div>
-			<p class="text-base text-muted">Uploading new ads comes later; for now copy files to static/ads/ and list them in manifest.json.</p>
+			<p class="text-base text-muted">To add or replace ad pictures or videos, contact your installer.</p>
 		</section>
 		{/if}
 	</fieldset>
 
-	<p class="text-base text-muted wide:hidden">Colours and the logo are set in brand.ts, not here.</p>
+	<p class="text-base text-muted wide:hidden">Colours and the logo are set by your installer.</p>
 	</div>
 </div>
 

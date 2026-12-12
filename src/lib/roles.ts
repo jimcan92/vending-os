@@ -23,6 +23,14 @@ export const canEditSettings = (role: Role): boolean => role === 'owner' || role
 /** Clear the credit held in the controller (Machine page). */
 export const canClearCredit = (role: Role): boolean => role === 'owner' || role === 'admin';
 
+/** Who a rule allows, as owner-facing text: "Owner or admin", "Owner only". */
+export function whoMay(rule: (role: Role) => boolean): string {
+	const names = ROLES.filter(rule).map((r, i) => (i === 0 ? ROLE_LABEL[r] : ROLE_LABEL[r].toLowerCase()));
+	if (names.length === 0) return 'Nobody';
+	if (names.length === 1) return `${names[0]} only`;
+	return `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
+}
+
 /** See the Staff accounts page and audit log. */
 export const canViewAccounts = (role: Role): boolean => role === 'owner' || role === 'admin';
 

@@ -76,7 +76,7 @@
 
 	{#if !s.ok}
 		<p class="rounded-2xl border-2 border-coral/70 bg-coral/10 p-4 text-xl font-bold text-coral-ink">
-			Sales are not available right now ({s.err}). Is the vend-daemon running?
+			Sales are not available right now ({s.err}). Try again in a moment; if it keeps happening, contact your installer.
 		</p>
 	{:else}
 		<div class="grid grid-cols-2 gap-3 lg:grid-cols-4 wide:grid-cols-4">

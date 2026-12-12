@@ -6,6 +6,7 @@
 	import { staffPost, fmtTime } from '#lib/staff-client.ts';
 	import { toast, toastError } from '#lib/toast.svelte.ts';
 	import { peso, slotCode } from '#lib/format.ts';
+	import { canClearCredit, whoMay } from '#lib/roles.ts';
 	import ScrollArea from '#lib/components/ScrollArea.svelte';
 	import LedDot from '#lib/components/LedDot.svelte';
 	import MotorsPanel from '#lib/components/MotorsPanel.svelte';
@@ -86,7 +87,7 @@
 
 	const rgb = $derived(m.sim?.leds.rgb ?? m.outputs.leds.rgb);
 	const rows = $derived([
-		['Daemon link', m.daemonConnected ? 'Connected' : 'Not connected', m.daemonConnected],
+		['Machine service', m.daemonConnected ? 'Connected' : 'Not connected', m.daemonConnected],
 		['Controller link', st?.connected ? 'Attached' : st?.linkOpen ? 'Port open, not attached' : 'Closed', !!st?.connected],
 		['Simulator', m.simulator ? 'Yes (no real machine)' : 'No', null],
 		['Door', status ? (status.door_open ? 'Open' : 'Closed') : '—', status ? !status.door_open : null],
@@ -186,7 +187,7 @@
 				<div class="flex flex-wrap items-center gap-3 rounded-xl border-2 border-coral/40 bg-coral/5 p-3">
 					<div class="min-w-0 flex-1">
 						<div class="text-xl font-bold">Credit: {status ? peso(status.credit) : '—'}</div>
-						<div class="text-base text-muted">Owner only. Use after giving the money back by hand.</div>
+						<div class="text-base text-muted">{whoMay(canClearCredit)}. Use after giving the money back by hand.</div>
 					</div>
 					<button
 						type="button"
@@ -222,7 +223,7 @@
 			<button type="button" class="h-14 rounded-xl border-2 border-aqua/50 bg-deepest px-5 text-lg font-bold text-aqua-light active:bg-mid" onclick={() => poll(true)}>Refresh</button>
 		</div>
 		{#if !m.logs}
-			<p class="text-lg text-muted">Log not available (daemon not connected).</p>
+			<p class="text-lg text-muted">Log not available (machine service not connected).</p>
 		{:else if m.logs.length === 0}
 			<p class="text-lg text-muted">No log lines yet.</p>
 		{:else}

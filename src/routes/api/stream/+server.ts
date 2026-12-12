@@ -45,11 +45,12 @@ export const GET: RequestHandler = ({ request }) => {
 				write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 
 			write('retry: 2000\n\n');
-			const full = () => ({ ...d.snapshot(), settings: settingsOrDefault(), products: catalog() });
+			const full = () => ({ ...d.snapshot(), settings: settingsOrDefault(), products: catalog(), staff: brain().staffActive });
 			send('snapshot', full());
 			const off = d.subscribe((msg) => send(msg.type, msg.type === 'snapshot' ? full() : msg.data));
 			const offSettings = onSettings((s) => send('settings', s));
 			const offProducts = onProducts(() => send('products', catalog()));
+			const offStaff = brain().onStaff((active) => send('staff', { active }));
 			// This screen counts for bill acceptance while it is connected.
 			const releaseScreen = brain().addScreen();
 			const hb = setInterval(() => write(': hb\n\n'), HEARTBEAT_MS);
@@ -60,6 +61,7 @@ export const GET: RequestHandler = ({ request }) => {
 				off();
 				offSettings();
 				offProducts();
+				offStaff();
 				releaseScreen();
 				clearInterval(hb);
 				try {

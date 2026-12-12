@@ -73,6 +73,22 @@
 		</div>
 	{/if}
 
+	{#if kiosk.billReturned && kiosk.view !== 'offline'}
+		<!-- A bill pushed back while the slot is off (the simulator reports it; a real acceptor
+		     just returns the bill). Sits above the credit bar, clear of the product grid. -->
+		<div
+			class="pointer-events-none fixed inset-x-0 bottom-36 z-40 flex justify-center px-6 [@media(max-height:760px)]:bottom-28"
+			role="status"
+			aria-live="polite"
+			data-testid="bill-returned"
+		>
+			<div class="rounded-2xl border-2 border-gold/70 bg-deepest/95 px-8 py-4 text-center shadow-2xl">
+				<p class="font-display text-3xl font-black text-gold">{kiosk.billReturned.title}</p>
+				<p class="mt-1 text-2xl font-bold text-aqua-light">{kiosk.billReturned.detail}</p>
+			</div>
+		</div>
+	{/if}
+
 	{#if staffEntry.hint}
 		<div
 			class="pointer-events-none fixed inset-x-0 bottom-10 z-50 flex justify-center px-6"

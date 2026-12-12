@@ -17,6 +17,7 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { live } from '#lib/live.svelte.ts';
 	import { peso, slotCode } from '#lib/format.ts';
+	import { canEditCatalog, whoMay } from '#lib/roles.ts';
 	import { fmtTime, staffPost, type PostResult } from '#lib/staff-client.ts';
 	import { liftToasts, toast, toastError } from '#lib/toast.svelte.ts';
 	import { PHOTO_ACCEPT, preparePhoto, uploadPhoto } from '#lib/photo.ts';
@@ -398,7 +399,7 @@
 									{photo === 'remove' ? 'Photo will be removed on Save.' : photo ? 'New photo: saved with Save or Next.' : 'PNG, WebP or JPEG, up to 2 MB.'}
 								</p>
 							{:else}
-								<p class="text-lg text-muted">Only an owner or admin can change products.</p>
+								<p class="text-lg text-muted">{whoMay(canEditCatalog)} can change products.</p>
 							{/if}
 						</div>
 					</div>

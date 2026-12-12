@@ -37,6 +37,7 @@ class KioskBrain {
 	private sending = { accept: false, status: false, rgb: false };
 	private seeding = false;
 	private testWaiters = new Set<TestWaiter>();
+	private staffListeners = new Set<(active: boolean) => void>();
 
 	start(): void {
 		if (this.started) return;
@@ -73,12 +74,20 @@ class KioskBrain {
 		this.evaluate();
 	}
 
+	/** Called when staff mode opens or closes (customer screens show why bills are paused). */
+	onStaff(fn: (active: boolean) => void): () => void {
+		this.staffListeners.add(fn);
+		return () => this.staffListeners.delete(fn);
+	}
+
 	private refreshStaff(): void {
+		const was = this.staffActive;
 		try {
 			this.staffActive = staffModeActive();
 		} catch (e) {
 			console.error('[brain] staff check failed:', (e as Error).message);
 		}
+		if (this.staffActive !== was) for (const fn of this.staffListeners) fn(this.staffActive);
 	}
 
 	private tick(): void {

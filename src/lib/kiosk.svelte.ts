@@ -11,6 +11,15 @@ export type View = Mode | 'connecting' | 'offline';
 /** Show "Connecting…" instead of "Out of service" for this long after page load. */
 const CONNECT_GRACE_MS = 4000;
 
+/** Why the bill slot is off, in short customer words (credit bar, returned-bill notice). */
+export interface BillPause {
+	title: string;
+	detail: string;
+}
+
+/** How long the "bill returned" notice stays on the customer screen. */
+const BILL_RETURNED_MS = 4500;
+
 export type Outcome =
 	| { kind: 'ok'; slot: number; credit: number }
 	| { kind: 'failed'; slot: number; credit: number; reason: string };
@@ -28,6 +37,10 @@ class Kiosk {
 	simLastBuzz = $state<{ pattern: string; at: number } | null>(null);
 	/** Dev: the SIM panel is open. */
 	simOpen = $state(false);
+	/** Staff mode is open (maybe on another device): bills are paused. */
+	staffActive = $state(false);
+	/** A bill was pushed back because the slot was off (simulator: set when a SIM bill is refused). */
+	billReturned = $state<BillPause | null>(null);
 
 	mode = $state<Mode>('shop');
 	/** Slot open in the product sheet. */
@@ -45,6 +58,12 @@ class Kiosk {
 	connecting = $state(true);
 	view = $derived<View>(this.online ? this.mode : this.connecting ? 'connecting' : 'offline');
 	selected = $derived(this.findItem(this.selectedSlot));
+	/** Something on the shelf can be bought now (same rule as the server's hasSellable). */
+	anySellable = $derived(
+		this.products.some((i) => i.available && !i.outOfOrder && i.stock > 0 && i.price >= 1 && i.name !== '')
+	);
+	/** Why bills are not taken right now, or null while the slot is on. */
+	billPause = $derived<BillPause | null>(this.pauseReason());
 	vendItem = $derived(this.findItem(this.vendSlot));
 	/** Door switch from the controller status. Door open: one logo tap opens the PIN pad. */
 	doorOpen = $derived(this.online && this.cs?.status?.door_open === true);
@@ -60,6 +79,7 @@ class Kiosk {
 			(this.cs?.status?.state ?? 'idle') === 'idle'
 	);
 
+	private billReturnedTimer: ReturnType<typeof setTimeout> | null = null;
 	private es: EventSource | null = null;
 	private lastTouch = Date.now();
 	/** When attract mode was left; the click that woke the screen is swallowed. */
@@ -75,6 +95,10 @@ class Kiosk {
 
 	/** Start the stream and the idle timer. Returns a stop function. */
 	start(): () => void {
+		// The customer page unmounts while staff mode (/staff) is open, which stops the idle timer
+		// but not the clock: count from now, so leaving staff mode shows the shop, not the ads.
+		this.lastTouch = Date.now();
+		if (this.mode === 'attract') this.mode = 'shop';
 		this.open();
 		const idle = setInterval(() => this.checkIdle(), 1000);
 		const grace = setTimeout(() => (this.connecting = false), CONNECT_GRACE_MS);
@@ -109,6 +133,7 @@ class Kiosk {
 			if (Array.isArray(p)) this.products = p;
 		});
 		es.addEventListener('sim', (e) => this.onSim(parse<SimState>(e)));
+		es.addEventListener('staff', (e) => (this.staffActive = parse<{ active: boolean }>(e)?.active === true));
 		es.addEventListener('vend_recovered', (e) => this.onRecovered(parse<VendRecovered>(e)));
 	}
 
@@ -120,6 +145,7 @@ class Kiosk {
 		if (s.state) this.cs = s.state;
 		if (Array.isArray(s.products)) this.products = s.products;
 		this.onSim(s.sim ?? null);
+		this.staffActive = s.staff === true;
 		setLiveSettings(s.settings);
 		if (this.online) this.connecting = false;
 		// We may have missed the end of a vend while disconnected.
@@ -256,9 +282,31 @@ class Kiosk {
 		}
 	}
 
+	private pauseReason(): BillPause | null {
+		const st = this.cs?.status;
+		if (!this.online) return { title: 'Machine offline', detail: "Bills can't be taken right now" };
+		if (!st || st.accepting) return null;
+		const wait = 'Please wait — bills are paused';
+		if (st.door_open || this.staffActive || st.state === 'testing') return { title: 'Machine is being serviced', detail: wait };
+		if (st.state === 'fault') return { title: 'Machine needs a check', detail: "Bills can't be taken right now" };
+		if (st.state === 'starting' || st.state === 'vending') return { title: 'Dropping your item', detail: 'Please wait a moment' };
+		if (!this.anySellable) return { title: 'Sorry, everything is sold out', detail: "Bills can't be taken right now" };
+		return { title: 'Bill slot paused', detail: 'Please wait a moment' };
+	}
+
 	async simBill(amount: number): Promise<VendResult> {
 		this.touch();
-		return postJson<VendResult>('/api/sim/bill', { amount });
+		const r = await postJson<VendResult>('/api/sim/bill', { amount });
+		// A real acceptor that is switched off pushes the bill straight back out: show that.
+		if (!r.ok && r.err === 'not_accepting') this.showBillReturned();
+		return r;
+	}
+
+	private showBillReturned(): void {
+		const why = this.billPause;
+		this.billReturned = { title: 'Bill returned', detail: why?.title ?? "Bills can't be taken right now" };
+		if (this.billReturnedTimer) clearTimeout(this.billReturnedTimer);
+		this.billReturnedTimer = setTimeout(() => (this.billReturned = null), BILL_RETURNED_MS);
 	}
 
 	/** Simulator only: open/close the simulated door switch. */

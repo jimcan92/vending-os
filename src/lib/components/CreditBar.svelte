@@ -4,7 +4,8 @@
 	import { billList, peso } from '#lib/format.ts';
 	import BillIcon from './BillIcon.svelte';
 
-	const accepting = $derived(kiosk.cs?.status?.accepting ?? true);
+	// Why the bill slot is off (door open, sold out, …), or null while bills are taken.
+	const pause = $derived(kiosk.billPause);
 </script>
 
 <footer
@@ -17,11 +18,11 @@
 			{/each}
 		</div>
 		<div class="min-w-0 leading-tight">
-			<div class="font-display text-xl font-extrabold sm:text-2xl">
-				{accepting ? `Insert ${billList()} bills` : 'Bill slot paused'}
+			<div class="font-display text-xl font-extrabold sm:text-2xl {pause ? 'text-gold' : ''}" data-testid="bill-status">
+				{pause ? pause.title : `Insert ${billList()} bills`}
 			</div>
 			<div class="hidden text-lg font-semibold text-aqua-light sm:block">
-				{accepting ? 'Then tap the item you want' : 'Please wait a moment'}
+				{pause ? pause.detail : 'Then tap the item you want'}
 			</div>
 		</div>
 	</div>
