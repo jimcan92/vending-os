@@ -26,6 +26,13 @@
 		return run(() => kiosk.simDoor(want), `Door ${want ? 'opened' : 'closed'}`, 'Door');
 	}
 	const reboot = () => run(() => kiosk.simReboot(), 'Controller rebooted', 'Reboot');
+	// Motor fault slot (0 = none): every vend/test of it fails until changed.
+	const failSlot = $derived(kiosk.sim?.fail_slot ?? 0);
+	let failText = $state('');
+	function setFail(slot: number) {
+		failText = '';
+		return run(() => kiosk.simFail(slot), slot ? `Slot ${slot} motor will fault` : 'No faulty motor', 'Fault slot');
+	}
 </script>
 
 <!-- Dev only. Opened by the SIM button in the shop header; stays up on every customer view
@@ -83,6 +90,26 @@
 				class="h-16 rounded-xl border-2 border-coral/60 bg-deep text-lg font-bold leading-tight text-coral-ink disabled:opacity-40"
 				disabled={busy}
 				onclick={reboot}>Reboot controller</button
+			>
+		</div>
+		<div class="mb-3 flex items-center gap-2" data-testid="sim-fail">
+			<span class="flex-1 text-base font-semibold text-muted">Faulty motor: <span class="text-aqua-light">{failSlot ? `slot ${failSlot}` : 'none'}</span></span>
+			<input
+				class="h-12 w-16 rounded-lg border border-aqua/40 bg-deep px-2 text-center text-lg"
+				inputmode="numeric"
+				maxlength="3"
+				placeholder="#"
+				aria-label="Faulty slot number"
+				bind:value={failText}
+			/>
+			<button
+				type="button"
+				class="h-12 rounded-lg border border-aqua/40 bg-deep px-3 text-base font-bold disabled:opacity-40"
+				disabled={busy || !/^\d{1,3}$/.test(failText)}
+				onclick={() => setFail(Number(failText))}>Set</button
+			>
+			<button type="button" class="h-12 rounded-lg border border-aqua/40 bg-deep px-3 text-base font-bold disabled:opacity-40" disabled={busy || !failSlot} onclick={() => setFail(0)}
+				>None</button
 			>
 		</div>
 		<p class="mb-2 text-base font-semibold text-muted">Insert bill</p>

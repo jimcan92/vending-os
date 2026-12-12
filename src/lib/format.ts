@@ -33,6 +33,7 @@ export function hueOf(text: string): number {
 const REFUSALS: Record<string, string> = {
 	no_credit: 'Not enough credit yet. Please insert more bills.',
 	sold_out: 'Sorry, this item just sold out.',
+	out_of_order: 'Sorry, this item is out of order. Your credit is safe. Please pick another.',
 	unavailable: 'Sorry, this item is not available right now.',
 	busy: 'The machine is busy. Please try again in a moment.',
 	invalid_slot: 'This item cannot be vended. Please pick another.',

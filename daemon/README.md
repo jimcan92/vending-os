@@ -90,7 +90,7 @@ Controller events (`event.t`): `boot {fw, reason, credit}`, `bill {amount}`,
 
 `sim` (simulator outputs, for the SIM panel):
 `{powered, attached, credit, nvs_credit, accepting, accept_wish, door_open, state, slot, offline,
-leds:{status:{mode, color, period_ms}, rgb:{mode, color, period_ms}}, buzz}` where `buzz` is
+fail_slot, leds:{status:{mode, color, period_ms}, rgb:{mode, color, period_ms}}, buzz}` where `buzz` is
 `{pattern|null, tones:[[hz, ms]…], until (epoch ms)}` while sounding, else `null`. `offline` true
 means the offline light shows (slow red pulse on `rgb`, `status` off).
 
@@ -110,6 +110,7 @@ means the offline light shows (slow red pulse on `rgb`, `status` off).
 | `sim_bill` | simulator only; `amount` 20, 50, 100, 200, 500 or 1000 | `sim_bill_result {amount, ok, err?: "not_accepting"}` |
 | `sim_door` | simulator only; `open` bool | `sim_door_result {open, ok}` |
 | `sim_reboot` | simulator only | `sim_reboot_result {ok}`: controller reset; credit restored from simulated NVS |
+| `sim_fail` | simulator only; `slot` int 0–999 (0 = none) | `sim_fail_result {ok, slot}`: every run of that slot (vend or test) ends in a motor fault from now on; replaces `SIM_FAIL_SLOT` |
 
 `err` on a command result is the controller's refusal code (`invalid_slot`, `invalid_price`,
 `no_credit`, `busy`, `door_open`, `start_failed`, `bad_command`, `not_attached`) or a link
@@ -165,7 +166,7 @@ data is never dropped.
   (`boot {credit}`). Restarting the daemon starts a new simulator with credit 0.
 - Liveness 5 s: on detach it logs `[HOST] lost`, inhibits the acceptor and shows the offline
   light; a running vend finishes and is reported in `status.last_vend`.
-- Bills via `sim_bill`, door via `sim_door`, reset via `sim_reboot`. LED and buzzer state in `sim`.
+- Bills via `sim_bill`, door via `sim_door`, reset via `sim_reboot`, faulty motor via `sim_fail`. LED and buzzer state in `sim`.
 
 ## Stable device name (udev, idea only)
 

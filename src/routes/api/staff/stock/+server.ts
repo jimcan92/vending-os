@@ -1,14 +1,16 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { daemon } from '#lib/server/daemon.ts';
-import { allItems, fillToMax, getProduct, ProductError, setStock, validSlot } from '#lib/server/products.ts';
+import { allItems, fillToMax, getProduct, ProductError, restoreStock, setStock, validSlot } from '#lib/server/products.ts';
 import { auditEvent } from '#lib/server/staff.ts';
 import { staffPost } from '#lib/server/staff-api.ts';
 
 /**
  * Refill (owner and staff).
  * {action:"set", slot, stock} · {action:"add", slot, by: -1|1} · {action:"fill", slot}
- * {action:"fill_all"} · {action:"fill_row", row}
+ * {action:"fill_all"} · {action:"fill_row", row}   (for-sale slots only; reply has
+ *   `changed: [{slot, from}]`, the stock before, for Undo)
+ * {action:"restore", stocks:[{slot, stock}]}   (undo a fill; each clamped to 0..max)
  */
 export const POST: RequestHandler = async (event) => {
 	const r = await staffPost(event);
@@ -16,6 +18,7 @@ export const POST: RequestHandler = async (event) => {
 	const { body, staff } = r;
 	const m = daemon().controllerState?.machine ?? null;
 	const cols = m?.cols ?? 10;
+	let changed: { slot: number; from: number }[] | undefined;
 	try {
 		switch (body.action) {
 			case 'set':
@@ -38,8 +41,8 @@ export const POST: RequestHandler = async (event) => {
 				break;
 			}
 			case 'fill_all': {
-				const done = fillToMax(staff.staffId);
-				auditEvent(event, 'stock_fill_all', `${done.length} slots filled`);
+				changed = fillToMax(staff.staffId);
+				auditEvent(event, 'stock_fill_all', `${changed.length} slots filled`);
 				break;
 			}
 			case 'fill_row': {
@@ -47,8 +50,22 @@ export const POST: RequestHandler = async (event) => {
 				if (!Number.isInteger(row) || (row as number) < 1 || (row as number) > 99) {
 					return json({ ok: false, err: 'bad_row' }, { status: 400 });
 				}
-				const done = fillToMax(staff.staffId, { row: row as number, cols });
-				auditEvent(event, 'stock_fill_row', `row ${String.fromCharCode(64 + (row as number))}: ${done.length} slots filled`);
+				changed = fillToMax(staff.staffId, { row: row as number, cols });
+				auditEvent(event, 'stock_fill_row', `row ${String.fromCharCode(64 + (row as number))}: ${changed.length} slots filled`);
+				break;
+			}
+			case 'restore': {
+				const list = body.stocks;
+				if (
+					!Array.isArray(list) ||
+					list.length === 0 ||
+					list.length > 999 ||
+					!list.every((x) => x && typeof x === 'object' && validSlot(x.slot) && Number.isInteger(x.stock) && x.stock >= 0)
+				) {
+					return json({ ok: false, err: 'bad_stocks' }, { status: 400 });
+				}
+				const done = restoreStock(list as { slot: number; stock: number }[], staff.staffId);
+				if (done.length) auditEvent(event, 'stock_restored', done.map((x) => `slot ${x.slot}: ${x.from} → ${x.to}`).join(', '));
 				break;
 			}
 			default:
@@ -58,5 +75,5 @@ export const POST: RequestHandler = async (event) => {
 		if (e instanceof ProductError) return json({ ok: false, err: 'invalid', message: e.message }, { status: 400 });
 		throw e;
 	}
-	return json({ ok: true, items: allItems(m) });
+	return json({ ok: true, items: allItems(m), ...(changed ? { changed } : {}) });
 };

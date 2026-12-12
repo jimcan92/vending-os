@@ -4,7 +4,8 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { KIOSK_DB } from '$app/env/private';
-import type { Item, Machine } from '#lib/types.ts';
+import type { Item, Machine, SlotHealth } from '#lib/types.ts';
+import { faultSlots, healthMap } from './slot-health';
 import { db } from './staff';
 
 export const MAX_PRICE = 10_000;
@@ -73,12 +74,12 @@ export function productCount(): number {
 	return Number(r.n);
 }
 
-/** Enabled, named, priced and in stock: a customer can buy it. */
-export const sellable = (p: ProductRow) => p.enabled === 1 && p.name !== '' && p.price >= 1 && p.stock > 0;
-
+/** Enabled, named, priced, in stock and not out of order (slot_health fault): a customer can buy it. */
 export function hasSellable(): boolean {
 	const r = db()
-		.prepare("SELECT COUNT(*) AS n FROM products WHERE enabled = 1 AND name <> '' AND price >= 1 AND stock > 0")
+		.prepare(
+			"SELECT COUNT(*) AS n FROM products WHERE enabled = 1 AND name <> '' AND price >= 1 AND stock > 0 AND slot NOT IN (SELECT slot FROM slot_health WHERE status = 'fault')"
+		)
 		.get() as { n: number };
 	return Number(r.n) > 0;
 }
@@ -86,7 +87,7 @@ export function hasSellable(): boolean {
 export const photoUrl = (p: Pick<ProductRow, 'image' | 'updated_at'>) =>
 	p.image ? `/media/products/${p.image}?v=${p.updated_at}` : null;
 
-export function toItem(p: ProductRow, cols: number): Item {
+export function toItem(p: ProductRow, cols: number, health: SlotHealth | null = null): Item {
 	return {
 		slot: p.slot,
 		row: Math.floor((p.slot - 1) / cols) + 1,
@@ -97,20 +98,38 @@ export function toItem(p: ProductRow, cols: number): Item {
 		stock: p.stock,
 		maxStock: p.max_stock,
 		available: p.enabled === 1,
-		image: photoUrl(p)
+		image: photoUrl(p),
+		outOfOrder: health?.status === 'fault',
+		health
 	};
 }
 
-/** Every slot (blank ones too), in shop order. */
+const colsOf = (machine: Machine | null) => (machine?.cols && machine.cols > 0 ? machine.cols : DEFAULT_COLS);
+
+/** Every slot (blank ones too), in shop order, with its motor health (staff pages). */
 export function allItems(machine: Machine | null): Item[] {
-	const cols = machine?.cols && machine.cols > 0 ? machine.cols : DEFAULT_COLS;
-	return listProducts().map((p) => toItem(p, cols));
+	const cols = colsOf(machine);
+	const health = healthMap();
+	return listProducts().map((p) => toItem(p, cols, health.get(p.slot) ?? null));
 }
 
-/** The customer catalog: named slots only. */
+/** The customer catalog: named slots only; health reduced to `outOfOrder` (no staff names). */
 export function shopCatalog(machine: Machine | null): Item[] {
-	return allItems(machine).filter((i) => i.name !== '');
+	const cols = colsOf(machine);
+	const faults = faultSlots();
+	return listProducts()
+		.filter((p) => p.name !== '')
+		.map((p) => {
+			const { health: _, ...it } = toItem(p, cols);
+			return { ...it, outOfOrder: faults.has(p.slot) };
+		});
 }
+
+/** "C4" for a slot number. */
+export const slotLabel = (slot: number, machine: Machine | null) => {
+	const cols = colsOf(machine);
+	return `${String.fromCharCode(65 + Math.floor((slot - 1) / cols))}${((slot - 1) % cols) + 1}`;
+};
 
 // ---------- seed (first run) ----------
 
@@ -166,6 +185,8 @@ export interface ProductInput {
 	price: number;
 	enabled: boolean;
 	maxStock: number;
+	/** Optional: set the stock in the same save (clamped to 0..maxStock). Omitted: stock stays. */
+	stock?: number;
 }
 
 function text(v: unknown, field: string, min: number, max: number): string {
@@ -189,12 +210,17 @@ export function validateProduct(v: unknown): ProductInput {
 		throw new ProductError(`Max stock: whole number 1–${MAX_STOCK_LIMIT}`);
 	}
 	if (typeof o.enabled !== 'boolean') throw new ProductError('Enabled: on/off expected');
+	const stock = o.stock;
+	if (stock !== undefined && (!Number.isInteger(stock) || (stock as number) < 0 || (stock as number) > (maxStock as number))) {
+		throw new ProductError(`Stock: whole number 0–${maxStock}`);
+	}
 	return {
 		name: text(o.name, 'Name', 1, 40),
 		size: text(o.size, 'Size', 0, 20),
 		price: price as number,
 		enabled: o.enabled,
-		maxStock: maxStock as number
+		maxStock: maxStock as number,
+		...(stock === undefined ? {} : { stock: stock as number })
 	};
 }
 
@@ -206,10 +232,10 @@ function requireRow(slot: number): ProductRow {
 	return p;
 }
 
-/** Save one slot. Stock is clamped to the new max. Returns a short "what changed" for the audit log. */
+/** Save one slot. Stock (the given one, else the current one) is clamped to the new max. Returns a short "what changed" for the audit log. */
 export function saveProduct(slot: number, input: ProductInput, staffId: number | null): string {
 	const old = requireRow(slot);
-	const stock = Math.min(old.stock, input.maxStock);
+	const stock = Math.max(0, Math.min(input.stock ?? old.stock, input.maxStock));
 	db()
 		.prepare('UPDATE products SET name = ?, size = ?, price = ?, enabled = ?, max_stock = ?, stock = ?, updated_at = ?, updated_by = ? WHERE slot = ?')
 		.run(input.name, input.size, input.price, input.enabled ? 1 : 0, input.maxStock, stock, Date.now(), staffId, slot);
@@ -270,11 +296,15 @@ export function setStock(slot: number, stock: number, staffId: number | null): [
 	return [p.stock, n];
 }
 
-/** Fill every named slot (or one shop row) to its max. Returns the slots changed. */
-export function fillToMax(staffId: number | null, row: { row: number; cols: number } | null = null): number[] {
+/**
+ * Fill every for-sale slot (named and enabled), or those of one shop row, to its max.
+ * Returns the slots changed with their stock before, so the fill can be undone (`restoreStock`).
+ */
+export function fillToMax(staffId: number | null, row: { row: number; cols: number } | null = null): { slot: number; from: number }[] {
 	const rows = listProducts().filter(
 		(p) =>
 			p.name !== '' &&
+			p.enabled === 1 &&
 			p.stock < p.max_stock &&
 			(!row || Math.floor((p.slot - 1) / row.cols) + 1 === row.row)
 	);
@@ -283,13 +313,40 @@ export function fillToMax(staffId: number | null, row: { row: number; cols: numb
 	const now = Date.now();
 	for (const p of rows) st.run(now, staffId, p.slot);
 	notifyProducts();
-	return rows.map((p) => p.slot);
+	return rows.map((p) => ({ slot: p.slot, from: p.stock }));
 }
 
-/** One item left the machine (vend_ok / recovered ok). */
-export function decrementStock(slot: number): void {
+/** Set several slots' stock at once (each clamped to 0..max), e.g. undo a fill. Returns what changed. */
+export function restoreStock(list: { slot: number; stock: number }[], staffId: number | null): { slot: number; from: number; to: number }[] {
+	const d = db();
+	const st = d.prepare('UPDATE products SET stock = ?, updated_at = ?, updated_by = ? WHERE slot = ?');
+	const now = Date.now();
+	const done: { slot: number; from: number; to: number }[] = [];
+	d.exec('BEGIN IMMEDIATE');
+	try {
+		for (const { slot, stock } of list) {
+			const p = getProduct(slot);
+			if (!p) continue;
+			const n = Math.max(0, Math.min(p.max_stock, Math.trunc(stock)));
+			if (n === p.stock) continue;
+			st.run(n, now, staffId, slot);
+			done.push({ slot, from: p.stock, to: n });
+		}
+		d.exec('COMMIT');
+	} catch (e) {
+		d.exec('ROLLBACK');
+		throw e;
+	}
+	if (done.length) notifyProducts();
+	return done;
+}
+
+/** One item left the machine (vend_ok / recovered ok / a passed motor test). True if stock went down. */
+export function decrementStock(slot: number): boolean {
 	const r = db().prepare('UPDATE products SET stock = stock - 1 WHERE slot = ? AND stock > 0').run(slot);
-	if (Number(r.changes) > 0) notifyProducts();
+	const changed = Number(r.changes) > 0;
+	if (changed) notifyProducts();
+	return changed;
 }
 
 // ---------- photos ----------

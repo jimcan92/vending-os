@@ -211,7 +211,7 @@ class Kiosk {
 	}
 
 	openItem(item: Item): void {
-		if (!item.available || item.stock <= 0) return;
+		if (!item.available || item.outOfOrder || item.stock <= 0) return;
 		this.selectedSlot = item.slot;
 		this.vendError = null;
 		this.mode = 'sheet';
@@ -264,6 +264,11 @@ class Kiosk {
 	/** Simulator only: open/close the simulated door switch. */
 	async simDoor(open: boolean): Promise<{ ok: boolean; err?: string }> {
 		return postJson<{ ok: boolean; err?: string }>('/api/sim/door', { open });
+	}
+
+	/** Simulator only: make every run of `slot` a motor fault (0 = none). */
+	async simFail(slot: number): Promise<{ ok: boolean; err?: string }> {
+		return postJson<{ ok: boolean; err?: string }>('/api/sim/fail', { slot });
 	}
 
 	/** Simulator only: reset the simulated controller. */

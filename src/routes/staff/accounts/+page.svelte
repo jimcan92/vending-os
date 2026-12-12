@@ -2,11 +2,11 @@
 	import { invalidateAll } from '$app/navigation';
 	import PinPad from '#lib/components/PinPad.svelte';
 	import { fmtTime, staffPost } from '#lib/staff-client.ts';
+	import { toast, toastError } from '#lib/toast.svelte.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	let message = $state<{ ok: boolean; text: string } | null>(null);
 	let adding = $state(false);
 	let newName = $state('');
 	let newRole = $state<'staff' | 'owner'>('staff');
@@ -37,13 +37,13 @@
 		stock_set: 'Stock changed',
 		stock_fill_all: 'Filled all slots',
 		stock_fill_row: 'Filled a row',
+		stock_restored: 'Fill undone',
 		motor_test: 'Motor test',
 		credit_cleared: 'Credit cleared',
 		credit_clear_failed: 'Clear credit failed'
 	};
 
 	function startPin(p: NonNullable<typeof pinFor>) {
-		message = null;
 		firstPin = null;
 		pinFor = p;
 	}
@@ -67,17 +67,17 @@
 		if (!r.ok) {
 			if (r.err === 'pin_taken') return 'That PIN is already used. Pick another.';
 			pinFor = null;
-			message = { ok: false, text: r.message ?? `Failed (${r.err}).` };
+			toastError(r.message ?? `Failed (${r.err}).`);
 			return null;
 		}
 		pinFor = null;
 		if (target.mode === 'add') {
-			message = { ok: true, text: `Added ${newName.trim()}.` };
+			toast(`Added ${newName.trim()}.`);
 			adding = false;
 			newName = '';
 			newRole = 'staff';
 		} else {
-			message = { ok: true, text: `PIN changed for ${target.name}.` };
+			toast(`PIN changed for ${target.name}.`);
 		}
 		await invalidateAll();
 		return null;
@@ -86,7 +86,8 @@
 	async function disable(id: number) {
 		confirmDisable = null;
 		const r = await staffPost('/api/staff/accounts', { action: 'disable', id });
-		message = r.ok ? { ok: true, text: 'Account disabled.' } : { ok: false, text: r.message ?? `Failed (${r.err}).` };
+		if (r.ok) toast('Account disabled.');
+		else toastError(r.message ?? `Failed (${r.err}).`);
 		await invalidateAll();
 	}
 
@@ -95,12 +96,6 @@
 
 <!-- Accounts left, audit log right on wide screens. -->
 <div class="mx-auto grid w-full max-w-4xl gap-4 wide:max-w-[1600px] wide:grid-cols-2 wide:items-start">
-	{#if message}
-		<p class="rounded-2xl wide:col-span-2 border-2 p-4 text-lg font-bold {message.ok ? 'border-credit/60 text-credit' : 'border-coral/70 text-coral-ink'} bg-deep/90" role="status">
-			{message.text}
-		</p>
-	{/if}
-
 	<section class="flex min-w-0 flex-col gap-3 rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
 		<div class="flex items-center justify-between gap-3">
 			<h2 class="font-display text-2xl font-black">Staff accounts</h2>

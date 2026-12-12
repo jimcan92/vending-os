@@ -7,8 +7,10 @@
 
 	let { item }: { item: Item } = $props();
 
-	const soldOut = $derived(item.available && item.stock <= 0);
-	const disabled = $derived(!item.available || item.stock <= 0);
+	/** Motor fault: not tappable until staff test the slot again. Shown before sold out. */
+	const broken = $derived(item.available && item.outOfOrder);
+	const soldOut = $derived(item.available && !item.outOfOrder && item.stock <= 0);
+	const disabled = $derived(!item.available || item.outOfOrder || item.stock <= 0);
 	const affordable = $derived(!disabled && kiosk.credit > 0 && kiosk.credit >= item.price);
 </script>
 
@@ -18,18 +20,20 @@
 	onclick={() => kiosk.openItem(item)}
 	class="relative flex flex-col overflow-hidden rounded-3xl border-2 bg-deep/90 text-left shadow-lg shadow-deepest/40 transition-transform active:scale-[0.97] disabled:cursor-not-allowed
 		{affordable ? 'border-aqua ring-4 ring-aqua/60' : 'border-aqua/35'}"
-	aria-label="{item.name} {item.size}, {peso(item.price)}{disabled ? (soldOut ? ', sold out' : ', unavailable') : ''}"
+	aria-label="{item.name} {item.size}, {peso(item.price)}{disabled ? (broken ? ', out of order' : soldOut ? ', sold out' : ', unavailable') : ''}"
 >
 	<div class="relative">
 		<ProductImage {item} class="card-photo w-full text-xl {disabled ? 'opacity-35 grayscale' : ''}" />
-		{#if item.available && item.stock > 0 && item.stock <= live.settings.screen.lowStockThreshold}
+		{#if !disabled && item.stock <= live.settings.screen.lowStockThreshold}
 			<span class="absolute right-2 top-2 rounded-full bg-gold px-3 py-0.5 text-base font-extrabold text-deepest shadow">
 				{item.stock} left
 			</span>
 		{/if}
 		{#if disabled}
 			<span class="absolute inset-0 grid place-items-center">
-				{#if soldOut}
+				{#if broken}
+					<span class="rounded-full border-2 border-coral bg-deepest/95 px-4 py-1 text-lg font-black tracking-wide text-coral-ink shadow" data-testid="out-of-order">OUT OF ORDER</span>
+				{:else if soldOut}
 					<span class="rounded-full bg-coral px-4 py-1 text-lg font-black tracking-wide text-coral-on shadow">SOLD OUT</span>
 				{:else}
 					<span class="rounded-full bg-deepest/90 px-4 py-1 text-lg font-black tracking-wide text-muted">UNAVAILABLE</span>

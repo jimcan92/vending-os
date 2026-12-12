@@ -85,6 +85,8 @@ export interface SimState {
 	state: string;
 	slot: number;
 	offline: boolean;
+	/** Slot whose motor always faults (0 = none); set with /api/sim/fail. */
+	fail_slot?: number;
 	leds: { status: LedState; rgb: LedState };
 	buzz: { pattern: string | null; tones: [number, number][]; until: number } | null;
 }
@@ -103,6 +105,72 @@ export interface Item {
 	available: boolean;
 	/** Uploaded photo URL (cache-busted), or null: the sample picture / initials are used. */
 	image: string | null;
+	/** The slot's motor faulted (last vend or test) and no test has passed since: not sold. */
+	outOfOrder: boolean;
+	/** Staff lists only: the slot's last motor result, or null (never tested). */
+	health?: SlotHealth | null;
+}
+
+/** Last motor result of a slot (kiosk.db `slot_health`). */
+export interface SlotHealth {
+	status: 'ok' | 'fault';
+	/** Fault text, e.g. "NO MOTOR FEEDBACK" (null when ok). */
+	reason: string | null;
+	/** Motor code: ok, timeout, no-feedback, no-spin, start_failed, … */
+	motor: string | null;
+	/** A staff test, or a customer vend. */
+	source: 'test' | 'vend';
+	at: number;
+	/** Staff name for tests (null for vends or unknown staff). */
+	by: string | null;
+}
+
+/** Result of one motor test (POST /api/staff/test-motor, and each step of a test run). */
+export interface MotorTestResult {
+	ok: boolean;
+	slot: number;
+	/** motor_fault, start_failed, busy, timeout, not_connected, door_open, … */
+	err?: string;
+	motor?: string;
+	/** Fault text when the slot was marked faulty. */
+	reason?: string;
+	/** Stock before → after when the test dropped an item. */
+	stock?: [number, number];
+}
+
+/** A Test row / Test all run (server-side, one at a time). */
+export interface MotorJob {
+	id: number;
+	scope: 'all' | 'row';
+	/** Row number for scope 'row'. */
+	row: number | null;
+	total: number;
+	done: number;
+	/** Slot being tested now. */
+	current: number | null;
+	state: 'running' | 'stopping' | 'done' | 'stopped';
+	/** Why it ended early: stop, staff_left, not_connected. */
+	endReason: string | null;
+	ok: number;
+	faults: number;
+	/** Not run (busy, timeout, …). */
+	skipped: number;
+	/** Fault slots of this run. */
+	faultSlots: number[];
+	startedBy: string;
+	startedAt: number;
+	finishedAt: number | null;
+}
+
+/** GET /api/staff/motors. */
+export interface MotorsInfo {
+	ok: boolean;
+	items: Item[];
+	rows: number;
+	cols: number;
+	job: MotorJob | null;
+	/** A single test is running (slot). */
+	testing: number | null;
 }
 
 /** Payload of the `snapshot` SSE message. */

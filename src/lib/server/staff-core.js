@@ -71,6 +71,17 @@ export function openKioskDb(path) {
 			updated_at INTEGER NOT NULL,
 			updated_by INTEGER
 		);
+		-- Last known motor health per slot (no row = never tested). Written by every motor test
+		-- and by customer vends (vend_ok → ok, motor fault → fault). A 'fault' slot is not sold.
+		CREATE TABLE IF NOT EXISTS slot_health (
+			slot INTEGER PRIMARY KEY CHECK (slot >= 1),
+			status TEXT NOT NULL CHECK (status IN ('ok','fault')),
+			reason TEXT,
+			motor TEXT,
+			source TEXT NOT NULL CHECK (source IN ('test','vend')),
+			tested_at INTEGER NOT NULL,
+			tested_by INTEGER
+		);
 	`);
 	return db;
 }

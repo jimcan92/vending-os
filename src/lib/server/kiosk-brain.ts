@@ -4,7 +4,9 @@
 // One instance per server process (kept across dev HMR reloads).
 import { daemon, type BridgeMessage } from './daemon';
 import { decrementStock, ensureSlots, hasSellable, notifyProducts, onProducts, productCount, seedIfEmpty, type SampleItem } from './products';
+import { recordHealth } from './slot-health';
 import { getSettings, onSettings, staffModeActive } from './staff';
+import { isMotorFault, motorText } from '#lib/motor.ts';
 import { defaultSettings } from '#lib/settings.ts';
 import type { ControllerEvent, LedMode } from '#lib/types.ts';
 
@@ -107,7 +109,13 @@ class KioskBrain {
 				this.onEvent(m.data);
 				break;
 			case 'vend_recovered':
-				if (m.data.result === 'ok') decrementStock(m.data.slot);
+				if (m.data.result === 'ok') {
+					decrementStock(m.data.slot);
+					this.vendHealth(m.data.slot, 'ok');
+				} else {
+					// last_vend only says "failed", which the controller reports for motor faults.
+					this.vendHealth(m.data.slot, 'fault', 'VEND FAILED (motor fault)', null);
+				}
 				break;
 		}
 		this.evaluate();
@@ -120,10 +128,16 @@ class KioskBrain {
 				break;
 			case 'vend_ok':
 				decrementStock(ev.slot);
+				this.vendHealth(ev.slot, 'ok', null, 'ok');
 				this.buzz('vend');
 				break;
 			case 'vend_failed':
+				// A cancelled run (operator stop) says nothing about the slot.
+				if (isMotorFault(ev.motor)) this.vendHealth(ev.slot, 'fault', ev.reason || motorText(ev.motor), ev.motor);
 				this.buzz('error');
+				break;
+			case 'vend_start_failed':
+				this.vendHealth(ev.slot, 'fault', `${motorText('start_failed')}${ev.reason ? ` (${ev.reason})` : ''}`, 'start_failed');
 				break;
 			case 'test_done':
 				for (const w of this.testWaiters) {
@@ -258,6 +272,15 @@ class KioskBrain {
 		if (!d.attached || !safeSettings().lights.sounds) return;
 		this.lastBuzz = { pattern, ts: Date.now() };
 		void d.request({ t: 'buzz', pattern });
+	}
+
+	/** A customer vend told us how the slot's motor is (see slot-health.ts). */
+	vendHealth(slot: number, status: 'ok' | 'fault', reason: string | null = null, motor: string | null = null): void {
+		try {
+			if (recordHealth(slot, status, { reason, motor, source: 'vend' })) notifyProducts();
+		} catch (e) {
+			console.error('[health] write failed:', (e as Error).message);
+		}
 	}
 
 	// ---------- staff commands ----------

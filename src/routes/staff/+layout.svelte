@@ -5,6 +5,7 @@
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import BrandBadge from '#lib/components/BrandBadge.svelte';
 	import ScrollArea from '#lib/components/ScrollArea.svelte';
+	import Toast from '#lib/components/Toast.svelte';
 	import { staffPost } from '#lib/staff-client.ts';
 	import { staffLeave } from '#lib/staff-leave.svelte.ts';
 	import { setLiveSettings } from '#lib/live.svelte.ts';
@@ -29,7 +30,6 @@
 		[
 			{ href: '/staff', label: 'Sales' },
 			{ href: '/staff/products', label: 'Products' },
-			{ href: '/staff/stock', label: 'Stock' },
 			{ href: '/staff/machine', label: 'Machine' },
 			{ href: '/staff/settings', label: 'Settings' },
 			...(data.staff.role === 'owner' ? [{ href: '/staff/accounts', label: 'Staff' }] : [])
@@ -65,6 +65,11 @@
 
 	onMount(() => {
 		const t = setInterval(() => {
+			// A motor test run is going: staff are at the machine, waiting for it.
+			if (staffLeave.keepAwake) {
+				lastTouch = Date.now();
+				left = null;
+			}
 			const idle = Date.now() - lastTouch;
 			if (idle >= IDLE_MS) void exit('idle');
 			else if (idle >= IDLE_MS - WARN_MS) left = Math.ceil((IDLE_MS - idle) / 1000);
@@ -122,6 +127,8 @@
 		{/each}
 	</nav>
 </div>
+
+<Toast />
 
 {#if left !== null}
 	<div class="fixed inset-0 z-50 grid place-items-center bg-deepest/85 p-6">

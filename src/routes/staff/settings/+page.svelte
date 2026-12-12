@@ -21,6 +21,7 @@
 	import { staffPost } from '#lib/staff-client.ts';
 	import { setLiveSettings } from '#lib/live.svelte.ts';
 	import { staffLeave } from '#lib/staff-leave.svelte.ts';
+	import { liftToasts, toast, toastError } from '#lib/toast.svelte.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -69,8 +70,9 @@
 	// svelte-ignore state_referenced_locally
 	let saved = $state(JSON.stringify(fromData()));
 	let saving = $state(false);
-	let message = $state<{ ok: boolean; text: string } | null>(null);
 	const ro = $derived(!data.canEdit);
+	// The save bar sits on the bottom edge: keep toasts above it.
+	$effect(() => (ro ? undefined : liftToasts()));
 
 	const dirtyGroups = $derived.by(() => {
 		const base = JSON.parse(saved) as KioskSettings;
@@ -131,23 +133,21 @@
 
 	async function save() {
 		saving = true;
-		message = null;
 		const r = await staffPost('/api/staff/settings', { settings: $state.snapshot(form) });
 		saving = false;
 		if (r.ok) {
-			message = { ok: true, text: 'Saved. The customer screen uses the new settings now.' };
+			toast('Saved. The customer screen uses the new settings now.');
 			setLiveSettings(r.settings as KioskSettings);
 			await invalidateAll();
 			form = fromData();
 			saved = JSON.stringify(fromData());
 		} else {
-			message = { ok: false, text: r.message ?? `Could not save (${r.err}).` };
+			toastError(r.message ?? `Could not save (${r.err}).`);
 		}
 	}
 
 	function reset() {
 		form = fromData();
-		message = null;
 	}
 
 	const steppers = [
@@ -329,8 +329,8 @@
 {#if !ro}
 	<div class="fixed inset-x-0 bottom-18 z-10 [@media(max-height:760px)]:bottom-16 border-t-2 border-aqua/40 bg-deepest/95 px-4 py-3">
 		<div class="mx-auto flex max-w-5xl items-center gap-3 wide:max-w-[1600px]">
-			<p class="min-w-0 flex-1 text-lg font-bold {message?.ok ? 'text-credit' : message ? 'text-coral-ink' : 'text-gold'}" role="status">
-				{message?.text ?? (dirty ? `Unsaved changes: ${[...dirtyGroups].map((g) => GROUP_LABEL[g]).join(', ')}` : '')}
+			<p class="min-w-0 flex-1 text-lg font-bold text-gold">
+				{dirty ? `Unsaved changes: ${[...dirtyGroups].map((g) => GROUP_LABEL[g]).join(', ')}` : ''}
 			</p>
 			<button type="button" class="h-16 rounded-2xl border-2 border-aqua/40 bg-deep px-6 text-xl font-bold text-aqua-light disabled:opacity-40" onclick={reset} disabled={saving || !dirty}>Undo</button>
 			<button type="button" class="h-16 rounded-2xl bg-credit px-8 text-xl font-black text-deepest disabled:opacity-40" onclick={save} disabled={saving || !dirty}>

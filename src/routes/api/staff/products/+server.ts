@@ -7,7 +7,7 @@ import { requireStaff, staffPost } from '#lib/server/staff-api.ts';
 
 const machine = () => daemon().controllerState?.machine ?? null;
 
-/** GET → every slot (blank ones too) in shop order, for the Products and Stock pages. */
+/** GET → every slot (blank ones too) in shop order, for the Products page. */
 export const GET: RequestHandler = (event) => {
 	const s = requireStaff(event);
 	const m = machine();
@@ -16,7 +16,7 @@ export const GET: RequestHandler = (event) => {
 
 /**
  * Owner only.
- * {action:"save", slot, product:{name,size,price,enabled,maxStock}}
+ * {action:"save", slot, product:{name,size,price,enabled,maxStock,stock?}}
  * {action:"copy", from, to:[slots]}   (name, size, price, enabled, max stock, photo)
  * {action:"remove_photo", slot}
  */

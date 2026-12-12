@@ -75,6 +75,8 @@ export interface SimState {
 	slot: number;
 	/** The offline light is showing (no host, or no `led` command since attach). */
 	offline: boolean;
+	/** Slot whose motor faults on every run (0 = none); changed with `sim_fail`. */
+	fail_slot: number;
 	leds: { status: LedState; rgb: LedState };
 	/** Buzzer: the sound playing now, or null. `until` is epoch ms. */
 	buzz: { pattern: string | null; tones: Tone[]; until: number } | null;
@@ -181,6 +183,7 @@ export class Simulator extends EventEmitter<SimulatorEvents> {
 			state: this.state,
 			slot: this.vendSlot,
 			offline: this.offline,
+			fail_slot: this.opts.failSlot,
 			leds: { status: { ...this.ledStatus }, rgb: { ...this.ledRgb } },
 			buzz: this.buzz ? { ...this.buzz, tones: this.buzz.tones.map((t) => [...t] as Tone) } : null
 		};
@@ -247,6 +250,14 @@ export class Simulator extends EventEmitter<SimulatorEvents> {
 		this.send({ t: 'credit', credit: this.credit, source: 'bill' });
 		this.changed();
 		return true;
+	}
+
+	/** Make every run of `slot` end in a motor fault from now on (0 = no faulty slot). */
+	setFailSlot(slot: number): void {
+		if (this.opts.failSlot === slot) return;
+		this.opts.failSlot = slot;
+		this.log(`[SIM] fault slot ${slot === 0 ? 'none' : slot}`);
+		this.changed();
 	}
 
 	/** Open or close the door switch → `door` event; an open door inhibits the acceptor. */

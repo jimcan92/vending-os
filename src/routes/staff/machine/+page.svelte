@@ -1,15 +1,36 @@
 <script lang="ts">
 	import { portal } from '#lib/portal.ts';
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import { staffPost, fmtTime } from '#lib/staff-client.ts';
+	import { toast, toastError } from '#lib/toast.svelte.ts';
 	import { peso, slotCode } from '#lib/format.ts';
 	import ScrollArea from '#lib/components/ScrollArea.svelte';
 	import LedDot from '#lib/components/LedDot.svelte';
+	import MotorsPanel from '#lib/components/MotorsPanel.svelte';
 	import type { MachineInfo } from '#lib/types.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+
+	// Sub-tabs (same pattern as Settings' groups); `?tab=` keeps it across reloads.
+	const TABS = [
+		['status', 'Status'],
+		['motors', 'Motors'],
+		['log', 'Log']
+	] as const;
+	type Tab = (typeof TABS)[number][0];
+	const isTab = (t: string | null): t is Tab => TABS.some(([k]) => k === t);
+	const q = page.url.searchParams.get('tab');
+	let tab = $state<Tab>(isTab(q) ? q : 'status');
+	function showTab(t: Tab) {
+		tab = t;
+		const url = new URL(page.url.href);
+		url.searchParams.set('tab', t);
+		replaceState(url, {});
+		if (t === 'log') void poll(true);
+	}
 
 	// Live: re-read the status every 2 s (the log only on load / Refresh).
 	// svelte-ignore state_referenced_locally
@@ -108,7 +129,6 @@
 	let clearing = $state<null | 'ask' | 'confirm'>(null);
 	let reason = $state('');
 	let clearBusy = $state(false);
-	let clearMsg = $state<{ ok: boolean; text: string } | null>(null);
 	const reasonOk = $derived(reason.trim().length >= 3 && reason.trim().length <= 80);
 
 	async function doClear() {
@@ -116,17 +136,30 @@
 		const r = await staffPost('/api/staff/clear-credit', { reason: reason.trim() });
 		clearBusy = false;
 		clearing = null;
-		clearMsg = r.ok
-			? { ok: true, text: `Credit cleared (${peso(Number(r.cleared ?? 0))}).` }
-			: { ok: false, text: r.message ?? `Could not clear credit (${r.err}).` };
+		if (r.ok) toast(`Credit cleared (${peso(Number(r.cleared ?? 0))}).`);
+		else toastError(r.message ?? `Could not clear credit (${r.err}).`);
 		reason = '';
 		await poll();
 	}
 </script>
 
-<!-- Wide screens: status left, log right; the page fits the screen and the log scrolls inside. -->
-<div class="mx-auto flex w-full max-w-5xl flex-col gap-4 wide:grid wide:h-full wide:max-w-[1600px] wide:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] wide:grid-rows-[auto_minmax(0,1fr)]">
-	<div class="grid grid-cols-3 gap-3 wide:col-span-2">
+<div class="mx-auto flex w-full max-w-5xl flex-col gap-4 wide:max-w-[1600px]">
+	<nav class="grid grid-cols-3 gap-2" aria-label="Machine sections">
+		{#each TABS as [k, label] (k)}
+			<button
+				type="button"
+				class="flex h-16 items-center justify-center rounded-2xl border-2 px-3 text-xl font-bold {tab === k
+					? 'border-gold bg-deep text-gold'
+					: 'border-aqua/30 bg-deepest/70 text-aqua-light active:bg-mid/50'}"
+				aria-current={tab === k ? 'true' : undefined}
+				onclick={() => showTab(k)}
+				data-testid="machine-tab-{k}">{label}</button
+			>
+		{/each}
+	</nav>
+
+	{#if tab === 'status'}
+	<div class="grid grid-cols-3 gap-3">
 		<button type="button" class="h-16 rounded-2xl bg-credit text-xl font-black text-deepest" onclick={backToShop}>Back to shop</button>
 		<button type="button" class="h-16 rounded-2xl border-2 border-aqua/50 bg-deep text-xl font-bold text-aqua-light active:bg-mid" onclick={reloadKiosk}>
 			Reload kiosk screen
@@ -136,7 +169,7 @@
 		</button>
 	</div>
 
-	<ScrollArea class="rounded-2xl border-2 border-aqua/30 bg-deep/90" scrollClass="p-4">
+	<div class="rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
 		<section class="flex flex-col gap-4">
 			<div class="flex items-center gap-4 rounded-xl border border-aqua/25 bg-deepest/70 p-3" data-testid="machine-lights">
 				<LedDot mode={rgb?.mode ?? 'off'} color={rgb?.color} period={rgb?.period_ms} class="size-12" />
@@ -159,15 +192,9 @@
 						type="button"
 						class="h-16 rounded-2xl border-2 border-coral/70 px-6 text-xl font-black text-coral-ink disabled:opacity-40"
 						disabled={!status || status.credit <= 0 || !st?.connected}
-						onclick={() => {
-							clearMsg = null;
-							clearing = 'ask';
-						}}>Clear credit</button
+						onclick={() => (clearing = 'ask')}>Clear credit</button
 					>
 				</div>
-				{#if clearMsg}
-					<p class="text-lg font-bold {clearMsg.ok ? 'text-credit' : 'text-coral-ink'}" role="status">{clearMsg.text}</p>
-				{/if}
 			{/if}
 
 			<div>
@@ -188,21 +215,29 @@
 				</dl>
 			</div>
 		</section>
-	</ScrollArea>
-
+	</div>
+	{:else if tab === 'log'}
 	<section class="flex min-h-0 flex-col rounded-2xl border-2 border-aqua/30 bg-deep/90 p-4">
-		<h2 class="mb-2 font-display text-2xl font-black">Controller log <span class="text-lg text-muted">(last {m.logs?.length ?? 0})</span></h2>
+		<div class="mb-2 flex items-center gap-3"><h2 class="flex-1 font-display text-2xl font-black">Controller log <span class="text-lg text-muted">(last {m.logs?.length ?? 0})</span></h2>
+			<button type="button" class="h-14 rounded-xl border-2 border-aqua/50 bg-deepest px-5 text-lg font-bold text-aqua-light active:bg-mid" onclick={() => poll(true)}>Refresh</button>
+		</div>
 		{#if !m.logs}
 			<p class="text-lg text-muted">Log not available (daemon not connected).</p>
 		{:else if m.logs.length === 0}
 			<p class="text-lg text-muted">No log lines yet.</p>
 		{:else}
-			<ScrollArea class="max-h-[60vh] rounded-xl bg-deepest wide:max-h-none wide:flex-1" scrollClass="p-3" startAtEnd>
+			<ScrollArea class="max-h-[70vh] rounded-xl bg-deepest wide:max-h-[calc(100vh-22rem)]" scrollClass="p-3" startAtEnd>
 				<pre class="font-mono text-sm leading-relaxed whitespace-pre-wrap text-aqua-light">{#each m.logs as l, i (i)}<span class="text-muted">{new Date(l.ts).toLocaleTimeString('en-PH')}</span>  {l.text}
 {/each}</pre>
 			</ScrollArea>
 		{/if}
 	</section>
+	{/if}
+
+	<!-- Stays mounted on the other tabs: a running test keeps polling, staff mode awake, and the end toast. -->
+	<div class={tab === 'motors' ? '' : 'hidden'}>
+		<MotorsPanel initial={data.motors} />
+	</div>
 </div>
 
 {#if clearing}

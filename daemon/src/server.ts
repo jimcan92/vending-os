@@ -11,7 +11,7 @@
 // UI → daemon (optional id echoed back):
 //   vend {slot, price} · test_motor {slot} · accept {on} · led {target, mode, color?, period_ms?}
 //   buzz {pattern} | {tones} · clear_credit {reason} · sales {from, to} · logs {limit?}
-//   sample_products · sim_bill {amount} · sim_door {open} · sim_reboot
+//   sample_products · sim_bill {amount} · sim_door {open} · sim_reboot · sim_fail {slot}
 import { WebSocketServer, WebSocket } from 'ws';
 import { MAX_PRICE, isObject, validReason, validateBuzz, validateLed } from './protocol.js';
 import { sampleSlots } from './sample-products.js';
@@ -203,6 +203,16 @@ export class UiServer {
 				if (!sim) return send(ws, { t: 'error', id: reqId, err: 'not_simulator' });
 				sim.reboot();
 				return send(ws, { t: 'sim_reboot_result', id: reqId, ok: true });
+			}
+			case 'sim_fail': {
+				const sim = this.opts.simulator;
+				if (!sim) return send(ws, { t: 'error', id: reqId, err: 'not_simulator' });
+				const slot = msg.slot;
+				if (!Number.isInteger(slot) || (slot as number) < 0 || (slot as number) > 999) {
+					return send(ws, { t: 'error', id: reqId, err: 'bad_message' });
+				}
+				sim.setFailSlot(slot as number);
+				return send(ws, { t: 'sim_fail_result', id: reqId, ok: true, slot });
 			}
 			case 'sales': {
 				const store = this.opts.store;
