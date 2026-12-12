@@ -12,7 +12,6 @@ export const brand = {
 	/** Bills the acceptor takes. Drives the credit bar text and the simulator buttons. */
 	acceptedBills: [50, 100],
 	currency: '₱',
-	welcome: 'Welcome! Tap an item to buy.',
 	/** Attract-mode playlist: [{src, type: "image"|"video", durationMs?}]. */
 	ads: '/ads/manifest.json',
 	/**

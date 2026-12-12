@@ -27,7 +27,7 @@ export const LIGHT_CUES = ['idle', 'credit', 'vending', 'fault', 'staff'] as con
 export type LightCue = (typeof LIGHT_CUES)[number];
 
 export interface KioskSettings {
-	business: { name: string; shortName: string; location: string; welcome: string };
+	business: { name: string; shortName: string; location: string };
 	payments: { acceptedBills: number[]; currency: string };
 	screen: { idleSeconds: number; resultSeconds: number; lowStockThreshold: number };
 	/** `items`: manifest ads in display order; ads not listed play after them, enabled. */
@@ -44,8 +44,7 @@ export function defaultSettings(): KioskSettings {
 		business: {
 			name: brand.name,
 			shortName: brand.shortName,
-			location: brand.location,
-			welcome: brand.welcome
+			location: brand.location
 		},
 		payments: { acceptedBills: [...brand.acceptedBills], currency: brand.currency },
 		screen: {
@@ -90,8 +89,7 @@ export function validateGroup<G extends SettingsGroup>(group: G, v: unknown): Ki
 			return {
 				name: text(v.name, 'Display name', 60),
 				shortName: text(v.shortName, 'Short name', 30),
-				location: text(v.location, 'Location', 80, true),
-				welcome: text(v.welcome, 'Welcome text', 120, true)
+				location: text(v.location, 'Location', 80, true)
 			} as KioskSettings[G];
 		case 'payments': {
 			const bills = v.acceptedBills;

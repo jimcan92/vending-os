@@ -196,7 +196,6 @@
 				<label class={label}>Display name <input class={input} maxlength="60" bind:value={form.business.name} /></label>
 				<label class={label}>Short name <input class={input} maxlength="30" bind:value={form.business.shortName} /></label>
 				<label class={label}>Location line <input class={input} maxlength="80" bind:value={form.business.location} /></label>
-				<label class={label}>Welcome text <input class={input} maxlength="120" bind:value={form.business.welcome} /></label>
 			</div>
 		</section>
 		{:else if group === 'payments'}
