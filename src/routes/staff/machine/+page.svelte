@@ -124,7 +124,7 @@
 		window.location.assign('/');
 	}
 
-	// ---------- clear credit (owner) ----------
+	// ---------- clear credit (owner/admin) ----------
 	const REASONS = ['Refund given', 'Test bills', 'Stuck bill', 'Customer left'];
 	let clearing = $state<null | 'ask' | 'confirm'>(null);
 	let reason = $state('');

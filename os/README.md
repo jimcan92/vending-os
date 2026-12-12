@@ -70,6 +70,10 @@ runuser -u kiosk -- env KIOSK_DB=/var/lib/vending-os/kiosk.db node scripts/staff
 runuser -u kiosk -- env KIOSK_DB=/var/lib/vending-os/kiosk.db node scripts/staff.mjs list
 ```
 
+Roles: `owner` (everything), `admin` (runs the machine: products, settings and
+staff-role accounts) and `staff` (stock, fill, motor tests). Owners and admins
+can add more accounts later from the Staff page.
+
 ## 5. Controller and firmware
 
 Plug the vmcu board's **native USB** port into the PC, then check that it shows up:

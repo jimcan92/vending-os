@@ -2,6 +2,7 @@
 // Staff accounts for the kiosk (run on the machine, from the repo root).
 //
 //   node scripts/staff.mjs add --name "Jim" --role owner     prompts for the PIN twice (no echo)
+//                                    (roles: owner = everything, admin = runs the machine, staff)
 //   node scripts/staff.mjs list
 //   node scripts/staff.mjs disable <id>
 //   node scripts/staff.mjs reset-pin <id>                      prompts for the new PIN twice
@@ -9,11 +10,11 @@
 // The database is KIOSK_DB (default ./data/kiosk.db), or --db <path>.
 // --pin-stdin reads the PIN from one line of stdin instead of prompting (for automated tests only).
 import { createInterface } from 'node:readline';
-import { addStaff, audit, disableStaff, listStaff, openKioskDb, resetPin, StaffError, validPin } from '../src/lib/server/staff-core.js';
+import { addStaff, audit, disableStaff, listStaff, openKioskDb, resetPin, ROLES, StaffError, validPin } from '../src/lib/server/staff-core.js';
 
 function usage(code = 1) {
 	console.error(`usage:
-  node scripts/staff.mjs add --name "<name>" --role owner|staff [--pin-stdin]
+  node scripts/staff.mjs add --name "<name>" --role owner|admin|staff [--pin-stdin]
   node scripts/staff.mjs list
   node scripts/staff.mjs disable <id>
   node scripts/staff.mjs reset-pin <id> [--pin-stdin]
@@ -104,7 +105,7 @@ try {
 	if (cmd === 'add') {
 		const name = flags.get('--name');
 		const role = flags.get('--role');
-		if (typeof name !== 'string' || (role !== 'owner' && role !== 'staff')) usage();
+		if (typeof name !== 'string' || !ROLES.includes(role)) usage();
 		const pin = await getPin();
 		const id = await addStaff(db, { name, role, pin });
 		audit(db, { ip: 'cli', kind: 'staff_added', detail: `#${id} ${name.trim()} (${role})` });

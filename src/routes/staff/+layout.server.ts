@@ -5,6 +5,6 @@ import { getSettings } from '#lib/server/staff.ts';
 export const load: LayoutServerLoad = ({ locals }) => {
 	if (locals.staffBlocked) error(404, 'Not Found');
 	if (!locals.staff) redirect(303, '/');
-	const { name, role } = locals.staff;
-	return { staff: { name, role }, settings: getSettings() };
+	const { staffId, name, role } = locals.staff;
+	return { staff: { staffId, name, role }, settings: getSettings() };
 };

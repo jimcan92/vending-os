@@ -1,7 +1,7 @@
 <!--
-	Staff: edit one slot's product (owner), or view it (staff). Name, size, price (keypad and
+	Staff: edit one slot's product (owner/admin), or view it (staff). Name, size, price (keypad and
 	quick bill buttons), on/off, photo; copy the saved product to other slots. Stock section
-	(owner and staff): stock count, max stock (owner), test the motor.
+	(everyone): stock count, max stock (owner/admin), test the motor.
 	Prev/Next (‹ › or a horizontal swipe) walk the slots in order; changes are saved first.
 	The photo is only sent on Save / Prev / Next. The parent remounts this per slot ({#key}).
 -->
@@ -72,7 +72,7 @@
 
 	/** The slot's last motor result (null = never tested). */
 	const h = $derived(item.health ?? null);
-	/** Staff (not owner) may change the stock of a slot that has a product. */
+	/** Staff (not owner/admin) may change the stock of a slot that has a product. */
 	const canStock = $derived(canEdit || item.name !== '');
 	const productDirty = $derived(
 		photo !== null ||
@@ -161,7 +161,7 @@
 		return false;
 	}
 
-	/** Save what changed (product + stock in one request for an owner). True when all saved. */
+	/** Save what changed (product + stock in one request for an owner/admin). True when all saved. */
 	async function persist(): Promise<boolean> {
 		// The footer already shows the problem next to Save.
 		if (problem) return false;
@@ -398,7 +398,7 @@
 									{photo === 'remove' ? 'Photo will be removed on Save.' : photo ? 'New photo: saved with Save or Next.' : 'PNG, WebP or JPEG, up to 2 MB.'}
 								</p>
 							{:else}
-								<p class="text-lg text-muted">Only an owner can change products.</p>
+								<p class="text-lg text-muted">Only an owner or admin can change products.</p>
 							{/if}
 						</div>
 					</div>

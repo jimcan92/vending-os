@@ -82,7 +82,7 @@
 					<a href="/staff/machine?tab=motors" class="font-bold text-coral-ink underline" data-sveltekit-replacestate>{broken} out of order</a>{/if}
 			</p>
 			<p class="text-base {canEdit ? 'text-muted' : 'font-bold text-gold'}">
-				{canEdit ? 'Tap a slot to edit it or change its stock.' : 'Tap a slot to change its stock. Only an owner can change products.'}
+				{canEdit ? 'Tap a slot to edit it or change its stock.' : 'Tap a slot to change its stock. Only an owner or admin can change products.'}
 			</p>
 		</div>
 		<button

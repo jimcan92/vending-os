@@ -3,17 +3,21 @@
 	import PinPad from '#lib/components/PinPad.svelte';
 	import { fmtTime, staffPost } from '#lib/staff-client.ts';
 	import { toast, toastError } from '#lib/toast.svelte.ts';
+	import { assignableRoles, canManageStaff, ROLE_LABEL, type Role } from '#lib/roles.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
 	let adding = $state(false);
 	let newName = $state('');
-	let newRole = $state<'staff' | 'owner'>('staff');
+	let newRole = $state<Role>('staff');
+	const me = $derived(data.me);
+	const roleChoices = $derived(assignableRoles(me.role));
+	const ROLE_COLOR: Record<Role, string> = { owner: 'text-gold', admin: 'text-credit', staff: 'text-aqua-light' };
 	let confirmDisable = $state<number | null>(null);
 
 	// PIN entry (twice) for "add" or "reset".
-	let pinFor = $state<{ mode: 'add' } | { mode: 'reset'; id: number; name: string } | null>(null);
+	let pinFor = $state<{ mode: 'add' } | { mode: 'reset' | 'enable'; id: number; name: string } | null>(null);
 	let firstPin = $state<string | null>(null);
 
 	const activeOwners = $derived(data.staff.filter((s) => s.role === 'owner' && !s.disabled).length);
@@ -29,6 +33,7 @@
 		settings_saved: 'Settings saved',
 		staff_added: 'Staff added',
 		staff_disabled: 'Staff disabled',
+		staff_enabled: 'Staff enabled',
 		pin_reset: 'PIN reset',
 		product_saved: 'Product saved',
 		product_copied: 'Product copied',
@@ -62,7 +67,7 @@
 		const r =
 			target.mode === 'add'
 				? await staffPost('/api/staff/accounts', { action: 'add', name: newName, role: newRole, pin })
-				: await staffPost('/api/staff/accounts', { action: 'reset_pin', id: target.id, pin });
+				: await staffPost('/api/staff/accounts', { action: target.mode === 'enable' ? 'enable' : 'reset_pin', id: target.id, pin });
 		firstPin = null;
 		if (!r.ok) {
 			if (r.err === 'pin_taken') return 'That PIN is already used. Pick another.';
@@ -76,6 +81,8 @@
 			adding = false;
 			newName = '';
 			newRole = 'staff';
+		} else if (target.mode === 'enable') {
+			toast(`${target.name} enabled with a new PIN.`);
 		} else {
 			toast(`PIN changed for ${target.name}.`);
 		}
@@ -110,18 +117,21 @@
 					Name
 					<input class="h-16 rounded-xl border-2 border-aqua/40 bg-deepest px-4 text-xl text-white" maxlength="40" bind:value={newName} />
 				</label>
-				<div class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Role">
-					{#each ['staff', 'owner'] as const as r (r)}
+				<div class="grid gap-2" style="grid-template-columns: repeat({roleChoices.length}, minmax(0, 1fr))" role="radiogroup" aria-label="Role">
+					{#each roleChoices as r (r)}
 						<button
 							type="button"
 							role="radio"
 							aria-checked={newRole === r}
 							class="h-16 rounded-xl border-2 text-xl font-bold capitalize {newRole === r ? 'border-gold bg-gold/15 text-gold' : 'border-aqua/30 text-aqua-light'}"
-							onclick={() => (newRole = r)}>{r}</button
+							onclick={() => (newRole = r)}>{ROLE_LABEL[r]}</button
 						>
 					{/each}
 				</div>
-				<p class="text-base text-muted">Owners can change settings and manage staff. Staff can view sales, stock and the machine.</p>
+				<p class="text-base text-muted">
+					{#if roleChoices.length > 1}Owners can do everything. Admins run the machine: products, prices, settings and staff accounts.{/if}
+					Staff can fill stock, test motors and view sales and the machine.
+				</p>
 				<div class="flex gap-3">
 					<button type="button" class="h-16 flex-1 rounded-2xl border-2 border-aqua/40 text-xl font-bold text-aqua-light" onclick={() => (adding = false)}>Cancel</button>
 					<button type="button" class="h-16 flex-[2] rounded-2xl bg-credit text-xl font-black text-deepest disabled:opacity-40" disabled={!nameOk} onclick={() => startPin({ mode: 'add' })}>
@@ -133,19 +143,29 @@
 
 		<ul class="flex flex-col">
 			{#each data.staff as s (s.id)}
-				<li class="flex flex-wrap items-center gap-3 border-t border-aqua/15 py-3 first:border-t-0 {s.disabled ? 'opacity-50' : ''}">
-					<div class="min-w-0 flex-1">
+				<li class="flex flex-wrap items-center gap-3 border-t border-aqua/15 py-3 first:border-t-0">
+					<div class="min-w-0 flex-1 {s.disabled ? 'opacity-50' : ''}">
 						<div class="truncate text-xl font-bold">{s.name}</div>
 						<div class="text-base text-muted">
-							#{s.id} · <span class={s.role === 'owner' ? 'text-gold' : 'text-aqua-light'}>{s.role}</span>
+							#{s.id} · <span class={ROLE_COLOR[s.role]}>{ROLE_LABEL[s.role]}</span>
 							{s.disabled ? '· disabled' : ''} · since {new Date(s.created_at).toLocaleDateString('en-PH')}
 						</div>
 					</div>
-					{#if !s.disabled}
-						<button type="button" class="h-16 rounded-2xl border-2 border-aqua/40 px-4 text-lg font-bold text-aqua-light" onclick={() => startPin({ mode: 'reset', id: s.id, name: s.name })}>
-							Reset PIN
-						</button>
-						{#if confirmDisable === s.id}
+					{#if s.disabled}
+						{#if canManageStaff(me, s, 'enable')}
+							<button type="button" class="h-16 rounded-2xl border-2 border-aqua/40 px-4 text-lg font-bold text-aqua-light" onclick={() => startPin({ mode: 'enable', id: s.id, name: s.name })}>
+								Enable…
+							</button>
+						{/if}
+					{:else}
+						{#if canManageStaff(me, s, 'reset_pin')}
+							<button type="button" class="h-16 rounded-2xl border-2 border-aqua/40 px-4 text-lg font-bold text-aqua-light" onclick={() => startPin({ mode: 'reset', id: s.id, name: s.name })}>
+								Reset PIN
+							</button>
+						{/if}
+						{#if !canManageStaff(me, s, 'disable')}
+							<!-- not this actor's to disable -->
+						{:else if confirmDisable === s.id}
 							<button type="button" class="h-16 rounded-2xl bg-coral px-4 text-lg font-black text-coral-on" onclick={() => disable(s.id)}>Confirm disable</button>
 							<button type="button" class="h-16 rounded-2xl border-2 border-aqua/40 px-4 text-lg font-bold" onclick={() => (confirmDisable = null)}>Keep</button>
 						{:else}

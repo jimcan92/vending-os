@@ -9,6 +9,7 @@
 	import { staffPost } from '#lib/staff-client.ts';
 	import { staffLeave } from '#lib/staff-leave.svelte.ts';
 	import { setLiveSettings } from '#lib/live.svelte.ts';
+	import { canViewAccounts, ROLE_LABEL } from '#lib/roles.ts';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
@@ -32,7 +33,7 @@
 			{ href: '/staff/products', label: 'Products' },
 			{ href: '/staff/machine', label: 'Machine' },
 			{ href: '/staff/settings', label: 'Settings' },
-			...(data.staff.role === 'owner' ? [{ href: '/staff/accounts', label: 'Staff' }] : [])
+			...(canViewAccounts(data.staff.role) ? [{ href: '/staff/accounts', label: 'Staff' }] : [])
 		]
 	);
 
@@ -98,7 +99,7 @@
 			<div class="font-display text-2xl font-black text-gold">Staff mode</div>
 			<div class="truncate text-lg text-aqua-light">
 				{data.staff.name}
-				<span class="text-muted">· {data.staff.role}</span>
+				<span class="text-muted">· {ROLE_LABEL[data.staff.role]}</span>
 			</div>
 		</div>
 		<button

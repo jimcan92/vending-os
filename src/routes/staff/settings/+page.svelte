@@ -184,7 +184,7 @@
 	<div class="flex min-w-0 flex-col gap-4">
 	{#if ro}
 		<p class="rounded-2xl border-2 border-gold/60 bg-gold/10 p-4 text-lg font-bold text-gold">
-			View only. Only an owner can change settings.
+			View only. Only an owner or admin can change settings.
 		</p>
 	{/if}
 

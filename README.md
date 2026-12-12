@@ -34,10 +34,16 @@ PORT=3003 node build/index.js    # or ./start.sh
 
 ## Staff mode
 
-Hidden, PIN-protected management pages: **Sales**, **Products** (owners edit,
-staff view), **Stock** (refill, test motor), **Machine** (status, lights,
-owner-only "Clear credit"), **Settings** (owners save, staff view) and **Staff**
-(owners only).
+Hidden, PIN-protected management pages: **Sales**, **Products** (owners and
+admins edit, staff view), **Stock** (refill, test motor), **Machine** (status,
+lights, owner/admin "Clear credit"), **Settings** (owners and admins save, staff
+view) and **Staff** (owners and admins).
+
+Roles: **owner** (the business owner, everything), **admin** (runs the machine
+day to day: products, prices, settings, and staff-role accounts; cannot create or
+change owners or other admins) and **staff** (stock, fill, motor tests; views the
+rest). The rules live in `src/lib/roles.ts`. Databases from before the admin role
+are migrated on start (a `kiosk.db.bak-<time>` copy is written first).
 
 - **Way in (PIN):** on the shop screen, hold the header logo steadily for about
   3 s, let go, then tap the clock within 3 s. A 6-digit PIN pad opens. Nothing

@@ -101,7 +101,7 @@ export interface Item {
 	price: number;
 	stock: number;
 	maxStock: number;
-	/** Enabled by the owner. Sold out is `stock <= 0`. */
+	/** Enabled by an owner/admin. Sold out is `stock <= 0`. */
 	available: boolean;
 	/** Uploaded photo URL (cache-busted), or null: the sample picture / initials are used. */
 	image: string | null;

@@ -3,15 +3,16 @@ import type { RequestHandler } from './$types';
 import { auditEvent, getSettings, saveSettings } from '#lib/server/staff.ts';
 import { requireStaff, staffPost } from '#lib/server/staff-api.ts';
 import { SettingsError } from '#lib/settings.ts';
+import { canEditSettings } from '#lib/roles.ts';
 
 export const GET: RequestHandler = (event) => {
 	const s = requireStaff(event);
-	return json({ ok: true, settings: getSettings(), canEdit: s.role === 'owner' });
+	return json({ ok: true, settings: getSettings(), canEdit: canEditSettings(s.role) });
 };
 
-/** Owner only: {settings} with all four groups. */
+/** Owner and admin: {settings} with all four groups. */
 export const POST: RequestHandler = async (event) => {
-	const r = await staffPost(event, true);
+	const r = await staffPost(event, canEditSettings);
 	if (r instanceof Response) return r;
 	try {
 		const settings = saveSettings(r.body.settings, r.staff.staffId);

@@ -4,9 +4,10 @@ import { daemon } from '#lib/server/daemon.ts';
 import { checkOrigin } from '#lib/server/guard.ts';
 import { allItems, PHOTO_MAX_BYTES, ProductError, savePhoto, validSlot } from '#lib/server/products.ts';
 import { auditEvent } from '#lib/server/staff.ts';
+import { canEditCatalog } from '#lib/roles.ts';
 
 /**
- * Owner only. POST ?slot=N with the image bytes as the body (image/png, image/webp or
+ * Owner and admin. POST ?slot=N with the image bytes as the body (image/png, image/webp or
  * image/jpeg). The type is checked by magic bytes, not by the header; at most 2 MB.
  * The staff page re-encodes photos in the browser (smaller WebP) before sending.
  */
@@ -15,7 +16,7 @@ export const POST: RequestHandler = async (event) => {
 	if (bad) return bad;
 	const staff = event.locals.staff;
 	if (!staff) return json({ ok: false, err: 'not_signed_in' }, { status: 401 });
-	if (staff.role !== 'owner') return json({ ok: false, err: 'owner_only' }, { status: 403 });
+	if (!canEditCatalog(staff.role)) return json({ ok: false, err: 'not_allowed' }, { status: 403 });
 
 	const slot = Number(event.url.searchParams.get('slot'));
 	if (!validSlot(slot)) return json({ ok: false, err: 'bad_slot' }, { status: 400 });

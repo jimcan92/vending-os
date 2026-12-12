@@ -4,6 +4,7 @@ import { daemon } from '#lib/server/daemon.ts';
 import { allItems, copyProduct, ProductError, removePhoto, saveProduct, validateProduct, validSlot } from '#lib/server/products.ts';
 import { auditEvent } from '#lib/server/staff.ts';
 import { requireStaff, staffPost } from '#lib/server/staff-api.ts';
+import { canEditCatalog } from '#lib/roles.ts';
 
 const machine = () => daemon().controllerState?.machine ?? null;
 
@@ -11,17 +12,17 @@ const machine = () => daemon().controllerState?.machine ?? null;
 export const GET: RequestHandler = (event) => {
 	const s = requireStaff(event);
 	const m = machine();
-	return json({ ok: true, items: allItems(m), cols: m?.cols ?? 10, canEdit: s.role === 'owner' });
+	return json({ ok: true, items: allItems(m), cols: m?.cols ?? 10, canEdit: canEditCatalog(s.role) });
 };
 
 /**
- * Owner only.
+ * Owner and admin.
  * {action:"save", slot, product:{name,size,price,enabled,maxStock,stock?}}
  * {action:"copy", from, to:[slots]}   (name, size, price, enabled, max stock, photo)
  * {action:"remove_photo", slot}
  */
 export const POST: RequestHandler = async (event) => {
-	const r = await staffPost(event, true);
+	const r = await staffPost(event, canEditCatalog);
 	if (r instanceof Response) return r;
 	const { body, staff } = r;
 	try {

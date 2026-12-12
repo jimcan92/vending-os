@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { daemon } from '#lib/server/daemon.ts';
 import { brain } from '#lib/server/kiosk-brain.ts';
 import { requireStaff } from '#lib/server/staff-api.ts';
+import { canClearCredit } from '#lib/roles.ts';
 
 /** GET [?logs=N] → daemon/controller snapshot, what the kiosk asked the outputs to do, and the last N log lines. */
 export const GET: RequestHandler = async (event) => {
@@ -21,7 +22,7 @@ export const GET: RequestHandler = async (event) => {
 		ok: true,
 		...d.snapshot(),
 		outputs: { accept: b.accept, cue: b.cue, leds: b.leds, lastBuzz: b.lastBuzz, screens: b.screenCount, staffActive: b.staffActive },
-		canClearCredit: s.role === 'owner',
+		canClearCredit: canClearCredit(s.role),
 		logs
 	});
 };

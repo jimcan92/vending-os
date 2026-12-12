@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { daemon } from '#lib/server/daemon.ts';
 import { auditEvent } from '#lib/server/staff.ts';
 import { staffPost } from '#lib/server/staff-api.ts';
+import { canClearCredit } from '#lib/roles.ts';
 
 const MAX_REASON_BYTES = 40;
 
@@ -17,9 +18,9 @@ function clipBytes(s: string, max: number): string {
 	return out;
 }
 
-/** Owner only: {reason} → clear the credit held in the controller (e.g. after a refund). */
+/** Owner and admin: {reason} → clear the credit held in the controller (e.g. after a refund). */
 export const POST: RequestHandler = async (event) => {
-	const r = await staffPost(event, true);
+	const r = await staffPost(event, canClearCredit);
 	if (r instanceof Response) return r;
 	const reason = typeof r.body.reason === 'string' ? r.body.reason.trim().replace(/[\u0000-\u001f]/g, ' ') : '';
 	if (reason.length < 3 || reason.length > 80) {

@@ -5,7 +5,9 @@ import { dirname } from 'node:path';
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
-/** @typedef {'owner' | 'staff'} Role */
+/** @typedef {'owner' | 'admin' | 'staff'} Role */
+
+export const ROLES = /** @type {const} */ (['owner', 'admin', 'staff']);
 /** @typedef {{ id: number, name: string, role: Role, created_at: number, disabled: number }} StaffRow */
 
 export const PIN_LENGTH = 6;
@@ -22,7 +24,7 @@ export function openKioskDb(path) {
 		CREATE TABLE IF NOT EXISTS staff (
 			id INTEGER PRIMARY KEY,
 			name TEXT NOT NULL,
-			role TEXT NOT NULL CHECK (role IN ('owner','staff')),
+			role TEXT NOT NULL CHECK (role IN ('owner','admin','staff')),
 			pin_hash TEXT NOT NULL,
 			created_at INTEGER NOT NULL,
 			disabled INTEGER NOT NULL DEFAULT 0
@@ -83,7 +85,80 @@ export function openKioskDb(path) {
 			tested_by INTEGER
 		);
 	`);
+	migrateStaffRoles(db, path);
 	return db;
+}
+
+const OLD_ROLE_CHECK = /CHECK\s*\(\s*role\s+IN\s*\(\s*'owner'\s*,\s*'staff'\s*\)\s*\)/i;
+const NEW_ROLE_CHECK = "CHECK (role IN ('owner','admin','staff'))";
+
+/** @param {DatabaseSync} db */
+function staffTableSql(db) {
+	const row = /** @type {{ sql: string } | undefined} */ (
+		db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'staff'").get()
+	);
+	return row?.sql ?? '';
+}
+
+/**
+ * Databases created before the admin role have `CHECK (role IN ('owner','staff'))` on staff.
+ * SQLite cannot alter a CHECK, so rebuild the table (same columns, ids and PIN hashes) with the
+ * new CHECK. Runs once: a migrated table already mentions 'admin'. Backs the file up first.
+ * @param {DatabaseSync} db @param {string} path
+ */
+export function migrateStaffRoles(db, path) {
+	const sql = staffTableSql(db);
+	if (sql.includes("'admin'")) return false;
+	if (!OLD_ROLE_CHECK.test(sql)) {
+		console.warn('kiosk.db: staff table has an unexpected role CHECK; not migrated, admin accounts cannot be added.');
+		return false;
+	}
+	if (path !== ':memory:') {
+		const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+		const bak = `${path}.bak-${stamp}`;
+		db.exec(`VACUUM INTO '${bak.replaceAll("'", "''")}'`);
+		console.log(`kiosk.db: backed up to ${bak} before adding the admin role`);
+	}
+	const fkOn = Number(/** @type {{ foreign_keys: number }} */ (db.prepare('PRAGMA foreign_keys').get()).foreign_keys) === 1;
+	db.exec('PRAGMA foreign_keys = OFF');
+	try {
+		db.exec('BEGIN IMMEDIATE');
+		try {
+			// Another process may have migrated while we waited for the write lock.
+			const cur = staffTableSql(db);
+			if (!cur.includes("'admin'")) {
+				const extras = /** @type {{ sql: string }[]} */ (
+					/** @type {unknown} */ (
+						db
+							.prepare("SELECT sql FROM sqlite_master WHERE tbl_name = 'staff' AND type IN ('index','trigger') AND sql IS NOT NULL")
+							.all()
+					)
+				);
+				const cols = /** @type {{ name: string }[]} */ (/** @type {unknown} */ (db.prepare('PRAGMA table_info(staff)').all()))
+					.map((c) => `"${c.name.replaceAll('"', '""')}"`)
+					.join(', ');
+				const create = cur
+					.replace(OLD_ROLE_CHECK, NEW_ROLE_CHECK)
+					.replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?("staff"|staff)/i, 'CREATE TABLE staff_new');
+				db.exec('DROP TABLE IF EXISTS staff_new');
+				db.exec(create);
+				db.exec(`INSERT INTO staff_new (${cols}) SELECT ${cols} FROM staff`);
+				db.exec('DROP TABLE staff');
+				db.exec('ALTER TABLE staff_new RENAME TO staff');
+				for (const e of extras) db.exec(e.sql);
+				const bad = db.prepare('PRAGMA foreign_key_check').all();
+				if (bad.length) throw new Error(`foreign_key_check failed after staff migration: ${JSON.stringify(bad)}`);
+			}
+			db.exec('COMMIT');
+		} catch (e) {
+			db.exec('ROLLBACK');
+			throw e;
+		}
+	} finally {
+		if (fkOn) db.exec('PRAGMA foreign_keys = ON');
+	}
+	console.log('kiosk.db: staff table now allows the admin role');
+	return true;
 }
 
 /** @param {unknown} pin */
@@ -179,7 +254,7 @@ export class StaffError extends Error {
  */
 export async function addStaff(db, { name, role, pin }) {
 	if (!validName(name)) throw new StaffError('bad_name', 'Name: 1–40 characters.');
-	if (role !== 'owner' && role !== 'staff') throw new StaffError('bad_role', 'Role must be owner or staff.');
+	if (!ROLES.includes(role)) throw new StaffError('bad_role', 'Role must be owner, admin or staff.');
 	if (!validPin(pin)) throw new StaffError('bad_pin', `PIN must be ${PIN_LENGTH} digits.`);
 	if (await findByPin(db, pin)) throw new StaffError('pin_taken', 'That PIN is already used. Pick another.');
 	const hash = await hashPin(pin);
@@ -212,6 +287,26 @@ export function disableStaff(db, id) {
 	}
 	db.prepare('UPDATE staff SET disabled = 1 WHERE id = ?').run(id);
 	db.prepare('DELETE FROM sessions WHERE staff_id = ?').run(id);
+}
+
+/**
+ * Re-enable a disabled account with a new PIN (its old PIN may have been given to someone else
+ * while it was disabled, since only active accounts are checked for a taken PIN).
+ * @param {DatabaseSync} db @param {number} id @param {string} pin
+ */
+export async function enableStaff(db, id, pin) {
+	if (!validPin(pin)) throw new StaffError('bad_pin', `PIN must be ${PIN_LENGTH} digits.`);
+	const row = db.prepare('SELECT id FROM staff WHERE id = ?').get(id);
+	if (!row) throw new StaffError('not_found', 'No such staff account.');
+	if (await findByPin(db, pin, id)) throw new StaffError('pin_taken', 'That PIN is already used. Pick another.');
+	db.prepare('UPDATE staff SET pin_hash = ?, disabled = 0 WHERE id = ?').run(await hashPin(pin), id);
+	db.prepare('DELETE FROM sessions WHERE staff_id = ?').run(id);
+}
+
+/** @param {DatabaseSync} db @param {number} id @returns {{ id: number, role: Role, disabled: number } | null} */
+export function getStaff(db, id) {
+	const row = db.prepare('SELECT id, role, disabled FROM staff WHERE id = ?').get(id);
+	return row ? /** @type {{ id: number, role: Role, disabled: number }} */ (/** @type {unknown} */ (row)) : null;
 }
 
 /**
