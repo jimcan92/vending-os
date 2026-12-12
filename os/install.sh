@@ -259,6 +259,7 @@ units_and_helpers() {
 		put "/etc/systemd/system/$(basename "$f")" 0644 <"$f" || true
 	done
 	put "$LIBEXEC/kiosk-session" 0755 <"$APP/os/files/kiosk-session" || true
+	put "$LIBEXEC/kiosk-ui" 0755 <"$APP/os/files/kiosk-ui" || true
 	# shellcheck disable=SC2094
 	for f in "$APP"/os/bin/*; do
 		put "/usr/local/sbin/$(basename "$f")" 0755 <"$f" || true

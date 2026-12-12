@@ -24,14 +24,10 @@ Environment=XDG_SESSION_TYPE=wayland
 RuntimeDirectory=kiosk-ui
 RuntimeDirectoryMode=0700
 # Cage without -s: no VT switching (Ctrl+Alt+Fn) from the kiosk.
-# Cage runs as a child of sh on purpose: when Cage fails before starting its
-# client (no Wayland socket, wlroots backend not ready), Cage 0.2.0's cleanup
-# calls waitpid(0), i.e. waits for any child in its process group. As the main
-# process, Cage's children include the (sd-pam) process that PAMName= adds,
-# which only exits with Cage, so Cage would hang forever on a black screen and
-# Restart= would never fire. Under sh, (sd-pam) is the shell's child, Cage's
-# waitpid returns at once, Cage exits, and the unit restarts.
-ExecStart=/bin/sh -c '/usr/bin/cage -d -- /usr/local/lib/vending-os/kiosk-session; exit $$?'
+# Cage runs as a child of the kiosk-ui script (not as the main process) so a
+# failed Cage exits and Restart= fires; the script also falls back to the
+# software renderer when the GPU has no usable OpenGL. See os/files/kiosk-ui.
+ExecStart=/usr/local/lib/vending-os/kiosk-ui
 Restart=always
 RestartSec=3
 TimeoutStopSec=10

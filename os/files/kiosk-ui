@@ -1,0 +1,43 @@
+#!/bin/bash
+# kiosk-ui: starts Cage with the kiosk session (ExecStart of kiosk-ui.service).
+#
+# Renderer: RENDERER in kiosk.conf. "auto" (default) tries the GPU first; if
+# Cage fails within a few seconds (no usable OpenGL, e.g. VirtualBox without 3D
+# acceleration), it runs Cage again with the software renderer (pixman).
+# "gpu" or "software" forces one.
+#
+# Cage stays a child of this script on purpose: Cage 0.2.0's cleanup calls
+# waitpid(0) when it fails early, and as the unit's main process it would wait
+# forever on the (sd-pam) helper that PAMName= adds (see kiosk-ui.service).
+set -u
+
+SESSION=/usr/local/lib/vending-os/kiosk-session
+FAST_FAIL_SECONDS=5
+
+log() { echo "kiosk-ui: $*" >&2; }
+
+run_cage() {
+	/usr/bin/cage -d -- "$SESSION"
+}
+
+software() {
+	log "using the software renderer"
+	WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 run_cage
+}
+
+case "${RENDERER:-auto}" in
+software) software; exit $? ;;
+gpu) run_cage; exit $? ;;
+auto) ;;
+*) log "RENDERER=${RENDERER} is not auto, gpu or software; using auto" ;;
+esac
+
+started=$SECONDS
+run_cage
+status=$?
+if [ "$status" -ne 0 ] && [ $((SECONDS - started)) -lt "$FAST_FAIL_SECONDS" ]; then
+	log "cage failed at once with the GPU renderer (exit $status)"
+	software
+	exit $?
+fi
+exit "$status"
