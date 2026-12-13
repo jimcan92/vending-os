@@ -1,0 +1,45 @@
+[Unit]
+Description=vending-os stats report to the vending-stats dashboard (one run)
+Documentation=file:///opt/vending-os/os/README.md
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/var/lib/vending-os
+
+[Service]
+Type=oneshot
+User=kiosk
+Group=kiosk
+Environment=NODE_ENV=production
+Environment=KIOSK_DB=/var/lib/vending-os/kiosk.db
+Environment=VEND_DB=/var/lib/vending-os/vend.db
+Environment=REPORT_STATE=/var/lib/vending-os/report-state.json
+# STATS_URL and STATS_TOKEN come from here; both empty = reporting off (exits 0).
+EnvironmentFile=/etc/vending-os/kiosk.conf
+WorkingDirectory=/opt/vending-os
+ExecStart=/opt/node/bin/node --disable-warning=ExperimentalWarning scripts/report.mjs
+TimeoutStartSec=60
+
+# Hardening as vending-os.service, except: no PrivateDevices= (the report checks that
+# /dev/vmcu exists) and nothing that blocks "systemctl is-active" (D-Bus over AF_UNIX)
+# or "findmnt /" (reads /proc/self/mountinfo). Outbound HTTPS needs AF_INET/AF_INET6.
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vending-os
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=

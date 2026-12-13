@@ -10,7 +10,8 @@
 # Kept across runs: /etc/vending-os/kiosk.conf and the data in /var/lib/vending-os.
 #
 # Environment overrides: NODE_VERSION (default below), PNPM_VERSION (default:
-# package.json "packageManager", else below).
+# package.json "packageManager", else below), TAILSCALE=0 (skip Tailscale),
+# TS_AUTHKEY (log in to Tailscale without a browser; not stored anywhere).
 set -euo pipefail
 
 NODE_VERSION=${NODE_VERSION:-24.24.0}
@@ -205,6 +206,11 @@ build() {
 		--exclude=/daemon/data --exclude=/daemon/dist --exclude=.git \
 		--exclude=/graphify-out --exclude=.env --exclude='.env.*' \
 		"$SRC/" "$NEXT/"
+	# VERSION = "<short sha> <date>" for the stats report (rsync skips .git).
+	if git -c safe.directory="$SRC" -C "$SRC" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+		git -c safe.directory="$SRC" -C "$SRC" log -1 --format='%h %cs' >"$NEXT/VERSION" 2>/dev/null \
+			|| { rm -f "$NEXT/VERSION"; warn "could not read the git version of $SRC"; }
+	fi
 	(
 		cd "$NEXT"
 		export CI=true
@@ -255,7 +261,7 @@ units_and_helpers() {
 	log "systemd units and helper commands"
 	local f
 	# shellcheck disable=SC2094 # put reads the repo file and writes a different system path
-	for f in "$APP"/os/systemd/*.service; do
+	for f in "$APP"/os/systemd/*.service "$APP"/os/systemd/*.timer; do
 		put "/etc/systemd/system/$(basename "$f")" 0644 <"$f" || true
 	done
 	put "$LIBEXEC/kiosk-session" 0755 <"$APP/os/files/kiosk-session" || true
@@ -267,6 +273,8 @@ units_and_helpers() {
 	put /etc/chromium/policies/managed/vending-os.json 0644 <"$APP/os/files/chromium-policy.json" || true
 	systemctl daemon-reload
 	systemctl enable vend-daemon.service vending-os.service kiosk-ui.service
+	# Stats report every 5 minutes (does nothing until STATS_URL/STATS_TOKEN are set).
+	systemctl enable vending-report.timer
 	systemctl set-default graphical.target
 }
 
@@ -341,9 +349,35 @@ EOF
 	fi
 }
 
+tailscale_install() {
+	log "Tailscale (remote SSH from your phone or laptop)"
+	if [ "${TAILSCALE:-1}" = 0 ]; then
+		echo "  skipped (TAILSCALE=0)"
+		return
+	fi
+	if ! command -v tailscale >/dev/null; then
+		curl -fsSL --retry 3 https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg \
+			-o /usr/share/keyrings/tailscale-archive-keyring.gpg
+		curl -fsSL --retry 3 https://pkgs.tailscale.com/stable/debian/trixie.tailscale-keyring.list \
+			-o /etc/apt/sources.list.d/tailscale.list
+		apt-get update
+		DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tailscale
+	fi
+	systemctl enable --now tailscaled.service
+	if tailscale status >/dev/null 2>&1; then
+		echo "  logged in: $(tailscale ip -4 2>/dev/null | head -n1)"
+	elif [ -n "${TS_AUTHKEY:-}" ]; then
+		tailscale up --ssh --auth-key="$TS_AUTHKEY" --hostname="$(hostname)" \
+			|| warn "tailscale up failed; log in later with: tailscale up --ssh"
+	else
+		echo "  installed, not logged in yet: run 'tailscale up --ssh' and open the link it prints"
+	fi
+}
+
 start_units() {
 	log "start services"
 	systemctl restart vend-daemon.service vending-os.service
+	systemctl start vending-report.timer
 	local u
 	for u in "${WAS_ACTIVE[@]}"; do
 		[ "$u" != kiosk-ui ] || systemctl restart kiosk-ui.service
@@ -365,7 +399,8 @@ Next:
   2. First owner PIN:
        cd $APP && runuser -u kiosk -- env KIOSK_DB=$DATA/kiosk.db node scripts/staff.mjs add --name "Owner" --role owner
   3. Plug in the vmcu board, check: vmcu-udev --list; flash if needed: sudo vmcu-flash <folder>
-  4. When everything works: sudo kiosk-lock on && sudo systemctl reboot
+  4. Remote access: tailscale up --ssh   (skip if already logged in; see os/README.md)
+  5. When everything works: sudo kiosk-lock on && sudo systemctl reboot
 EOF
 }
 
@@ -383,5 +418,6 @@ units_and_helpers
 udev_rule
 lockdown
 grub
+tailscale_install
 start_units
 summary

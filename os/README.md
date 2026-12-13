@@ -10,8 +10,8 @@ optional read-only root.
 | `/opt/vending-os` | the built app (root-owned); `/opt/vending-os.prev` = previous build |
 | `/opt/node` | Node.js 24 from nodejs.org (checksum-verified); pnpm via corepack |
 | `/var/lib/vending-os` | data, owned by `kiosk`: `kiosk.db` (staff, settings, products), `products/` (photos), `vend.db` (daemon log, sales) |
-| `/etc/vending-os/kiosk.conf` | `PORT`, `VMCU_PORT`, `VMCU_SERIAL`, `ROTATE`, `URL` (never overwritten) |
-| units | `vend-daemon`, `vending-os` (after the daemon), `kiosk-ui` (Cage on tty1); all `User=kiosk`, `Restart=always` |
+| `/etc/vending-os/kiosk.conf` | `PORT`, `VMCU_PORT`, `VMCU_SERIAL`, `ROTATE`, `URL`, `STATS_URL`, `STATS_TOKEN` (never overwritten) |
+| units | `vend-daemon`, `vending-os` (after the daemon), `kiosk-ui` (Cage on tty1); all `User=kiosk`, `Restart=always`. `vending-report.timer` runs `vending-report.service` (stats upload) every 5 minutes |
 | helpers in `/usr/local/sbin` | `kiosk-lock`, `vmcu-flash`, `vmcu-udev`, `vending-os-update` (each has `--help`) |
 
 The kiosk web server listens on **127.0.0.1 only**, and staff pages answer loopback
@@ -111,7 +111,38 @@ after a WiFi OTA. A single **merged** image (`esptool merge_bin`) is refused
 unless you pass `--merged`: merge_bin fills 0x9000-0xdfff with 0xFF, which
 **erases NVS, including saved credit**.
 
-## 6. Lock
+## 6. Remote access (Tailscale)
+
+`install.sh` installs Tailscale (skip it with `TAILSCALE=0 ./os/install.sh`).
+Tailscale gives the kiosk a private address on your own network of devices
+(your "tailnet"). You can reach the kiosk from anywhere, over any WiFi or mobile
+data, and no port is opened to the internet.
+
+1. On the kiosk, log in once:
+
+   ```sh
+   tailscale up --ssh      # open the link it prints, on your phone, and sign in
+   ```
+
+   Or pass a pre-made auth key to the install instead (Tailscale admin console →
+   Settings → Keys): `TS_AUTHKEY=tskey-... ./os/install.sh`. The key is not saved.
+2. In the admin console (login.tailscale.com → Machines), open the kiosk's
+   **⋯** menu and choose **Disable key expiry**. Otherwise it logs out after 180 days.
+3. On your phone: install the Tailscale app (same account), plus an SSH app
+   (Termux: `pkg install openssh`, or JuiceSSH). Then:
+
+   ```sh
+   ssh admin@<kiosk-name>   # the name shown in the Tailscale app; then su - for root
+   ```
+
+`--ssh` turns on Tailscale SSH. The default tailnet policy lets you log in as
+normal users, not as root, so connect as your admin user and use `su -`.
+
+Log in **before** `kiosk-lock on`. While the kiosk is locked, changes Tailscale
+makes to its own state are kept in RAM and lost at reboot. The login stays,
+because it was saved before the lock.
+
+## 7. Lock
 
 When everything works:
 
@@ -130,6 +161,45 @@ kiosk-lock off && systemctl reboot
 # ... make changes ...
 kiosk-lock on && systemctl reboot
 ```
+
+## 8. Stats dashboard
+
+`vending-report.timer` runs `scripts/report.mjs` every 5 minutes (first run 2 minutes
+after boot). It POSTs one report to the vending-stats dashboard: new vends, cash in
+and error/warning log lines since the last accepted report, plus the current
+products, slot health, service states, `/dev/vmcu` and lock state. It only sends;
+the kiosk opens no port. If the dashboard is down, the next run sends the backlog
+(500 rows per list per run).
+
+**Connect a machine.** In the dashboard, choose **Add machine**. It shows two lines
+(the token only once):
+
+```
+STATS_URL=https://vending-stats.jimcan.net/api/ingest
+STATS_TOKEN=...
+```
+
+Put them in `/etc/vending-os/kiosk.conf`. The kiosk must be unlocked to edit it
+(`kiosk-lock off && systemctl reboot`, edit, then `kiosk-lock on && systemctl reboot`).
+`install.sh` never overwrites an existing `kiosk.conf`, so on a machine installed
+before this feature, **append the two lines by hand**. Both empty = reporting off
+(the timer still runs and logs "stats reporting off"). No restart is needed: each
+run reads the file.
+
+**Check it:**
+
+```sh
+systemctl list-timers vending-report.timer      # next and last run
+journalctl -u vending-report -n 20              # "sent: 3 vends, ..." or the error
+systemctl start vending-report.service          # send one now
+cd /opt/vending-os && runuser -u kiosk -- env KIOSK_DB=/var/lib/vending-os/kiosk.db \
+  VEND_DB=/var/lib/vending-os/vend.db node --disable-warning=ExperimentalWarning \
+  scripts/report.mjs --dry-run                  # print the report, send nothing
+```
+
+The last accepted cursor is in `/var/lib/vending-os/report-state.json`. Deleting it
+is safe: the server ignores rows it already has. A 401 means the token is wrong or
+the machine was disabled in the dashboard.
 
 ## Updates
 
@@ -158,7 +228,8 @@ only cover the current boot.
 **Getting a shell.** Ctrl+Alt+F2 and the other VTs are disabled on purpose (Cage
 blocks VT switching, `NAutoVTs=0`), and Ctrl+Alt+Del is masked. Your options:
 
-1. **SSH** (if installed): `ssh admin@<kiosk-ip>`.
+1. **SSH:** over Tailscale from anywhere (`ssh admin@<kiosk-name>`, see section 6),
+   or `ssh admin@<kiosk-ip>` on the same network if you installed the SSH server.
 2. **GRUB:** reboot. While the screen is blank at the start of boot, press **Esc**
    (or hold **Shift**) to show the menu (it is hidden, 3 s timeout). Select the
    Debian entry, press **e**, and add the following to the end of the line
@@ -192,9 +263,14 @@ Packages: `cage wlr-randr chromium libgl1-mesa-dri libegl-mesa0 libpam-systemd d
 fontconfig fonts-dejavu-core fonts-noto-core fonts-noto-color-emoji fonts-noto-cjk
 esptool curl ca-certificates git rsync xz-utils initramfs-tools overlayroot`
 (`--no-install-recommends`). It also installs `python3 make g++`, but only if the
-serialport prebuilt binary fails to load.
+serialport prebuilt binary fails to load. Unless `TAILSCALE=0`, it adds the
+Tailscale apt repository (`/etc/apt/sources.list.d/tailscale.list`,
+`/usr/share/keyrings/tailscale-archive-keyring.gpg`), installs `tailscale` and
+enables `tailscaled`.
 
-Files: `/etc/systemd/system/{vend-daemon,vending-os,kiosk-ui}.service`,
+Files: `/etc/systemd/system/{vend-daemon,vending-os,kiosk-ui,vending-report}.service`,
+`/etc/systemd/system/vending-report.timer` (enabled; stats upload every 5 minutes),
+`/opt/vending-os/VERSION` (`<git short sha> <commit date>`, when installed from a git checkout),
 `/usr/local/lib/vending-os/kiosk-session`, `/usr/local/sbin/*`,
 `/etc/chromium/policies/managed/vending-os.json` (no dev tools, translate,
 password manager, downloads, printing, `file://`),
